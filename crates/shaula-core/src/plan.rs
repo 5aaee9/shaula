@@ -56,7 +56,7 @@ fn err(msg: impl Into<String>) -> CoreError {
 /// callers use `admit_destroy_plan_json` for bound skipped-resource checks.
 pub fn parse_plan(plan_json: &Value) -> CoreResult<PlanAdmission> {
     let plan = parse_plan_shape(plan_json)?;
-    plan_checks::admit_checks(plan_json, &[])?;
+    plan_checks::admit_checks(plan_json, None)?;
     Ok(plan)
 }
 

@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::error::CoreResult;
 use crate::template::ManagedResourceRole;
 
-use super::{admit_destroy_plan, err, parse_plan_shape, PlannedInstance};
+use super::{admit_destroy_plan, err, parse_plan_shape, PlanAdmission};
 
 /// Parses and admits a Destroy plan against the exact remaining bound state.
 /// Only after ordinary delete admission may an owned resource's skipped
@@ -21,7 +21,20 @@ pub fn admit_destroy_plan_json(
 ) -> CoreResult<()> {
     let plan = parse_plan_shape(plan_json)?;
     admit_destroy_plan(&plan, state_addresses, manifest_shape)?;
-    admit_checks(plan_json, &plan.instances)
+    admit_checks(
+        plan_json,
+        Some(&DestroyCheckContext {
+            plan: &plan,
+            state_addresses,
+            manifest_shape,
+        }),
+    )
+}
+
+pub(super) struct DestroyCheckContext<'a> {
+    plan: &'a PlanAdmission,
+    state_addresses: &'a [String],
+    manifest_shape: &'a [ManagedResourceRole],
 }
 
 /// Outcome phase of a Destroy refused by [`admit_destroy_identity`].
@@ -57,7 +70,10 @@ pub fn admit_destroy_identity(plan_json: &Value, names: &[(String, String)]) -> 
     Ok(())
 }
 
-pub(super) fn admit_checks(plan_json: &Value, deleted: &[PlannedInstance]) -> CoreResult<()> {
+pub(super) fn admit_checks(
+    plan_json: &Value,
+    destroy: Option<&DestroyCheckContext<'_>>,
+) -> CoreResult<()> {
     let Some(checks) = plan_json.get("checks") else {
         return Ok(());
     };
@@ -80,7 +96,16 @@ pub(super) fn admit_checks(plan_json: &Value, deleted: &[PlannedInstance]) -> Co
         }
         match check.get("status").and_then(Value::as_str) {
             Some("pass") => admit_passed_instances(check)?,
-            Some("unknown") if skipped_deleted_resource(check, plan_json, deleted) => {}
+            Some("unknown")
+                if destroy.is_some_and(|ctx| {
+                    skipped_deleted_resource(
+                        check,
+                        plan_json,
+                        ctx.plan,
+                        ctx.state_addresses,
+                        ctx.manifest_shape,
+                    )
+                }) => {}
             _ => return Err(err("plan contains failed, errored or unresolved checks")),
         }
     }
@@ -111,7 +136,13 @@ fn admit_passed_instances(check: &Value) -> CoreResult<()> {
     Ok(())
 }
 
-fn skipped_deleted_resource(check: &Value, plan_json: &Value, deleted: &[PlannedInstance]) -> bool {
+fn skipped_deleted_resource(
+    check: &Value,
+    plan_json: &Value,
+    plan: &PlanAdmission,
+    state_addresses: &[String],
+    manifest_shape: &[ManagedResourceRole],
+) -> bool {
     // Admit only the observed aggregate with no instance results. Unknown
     // standalone checks, data sources, outputs, or future shapes stay closed.
     if !empty_or_absent(check, "instances") {
@@ -128,14 +159,13 @@ fn skipped_deleted_resource(check: &Value, plan_json: &Value, deleted: &[Planned
     let Some(display) = address.get("to_display").and_then(Value::as_str) else {
         return false;
     };
-    let Some(resource) = deleted.iter().find(|instance| {
-        instance.address == display && instance.mode == "managed" && instance.actions == ["delete"]
-    }) else {
+    let Some(resource_type) = address
+        .get("type")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+    else {
         return false;
     };
-    if address.get("type").and_then(Value::as_str) != Some(resource.resource_type.as_str()) {
-        return false;
-    }
     let Some(name) = address
         .get("name")
         .and_then(Value::as_str)
@@ -143,15 +173,48 @@ fn skipped_deleted_resource(check: &Value, plan_json: &Value, deleted: &[Planned
     else {
         return false;
     };
-    // Compare named identity with the actual resource_change as well as its
-    // full address; a forged name/type cannot ride on another bound address.
-    plan_json
-        .get("resource_changes")
-        .and_then(Value::as_array)
-        .is_some_and(|changes| {
-            changes.iter().any(|change| {
-                change.get("address").and_then(Value::as_str) == Some(display)
-                    && change.get("name").and_then(Value::as_str) == Some(name)
-            })
-        })
+    if let Some(resource) = plan.instances.iter().find(|instance| {
+        instance.address == display && instance.mode == "managed" && instance.actions == ["delete"]
+    }) {
+        if resource_type != resource.resource_type {
+            return false;
+        }
+        // Compare named identity with the actual resource_change as well as its
+        // full address; a forged name/type cannot ride on another bound address.
+        return plan_json
+            .get("resource_changes")
+            .and_then(Value::as_array)
+            .is_some_and(|changes| {
+                changes.iter().any(|change| {
+                    change.get("address").and_then(Value::as_str) == Some(display)
+                        && change.get("name").and_then(Value::as_str) == Some(name)
+                })
+            });
+    }
+    // When refresh proved a bound-state resource already gone, Terraform omits
+    // its resource_change and prior_state entry while still leaving its skipped
+    // condition `unknown`.
+    state_addresses.iter().any(|bound| bound == display)
+        && !plan
+            .instances
+            .iter()
+            .any(|instance| instance.address == display)
+        && plan
+            .prior_state_managed
+            .as_ref()
+            .is_some_and(|managed| !managed.iter().any(|held| held == display))
+        && manifest_shape
+            .iter()
+            .any(|role| role.terraform_type == resource_type)
+        && config_display_matches(address, resource_type, name, display)
+}
+
+fn config_display_matches(address: &Value, resource_type: &str, name: &str, display: &str) -> bool {
+    match address.get("module") {
+        None => display == format!("{resource_type}.{name}"),
+        Some(Value::String(module)) if !module.is_empty() => {
+            display == format!("{module}.{resource_type}.{name}")
+        }
+        _ => false,
+    }
 }

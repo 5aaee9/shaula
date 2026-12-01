@@ -199,8 +199,47 @@ fn real_proxmox_destroy_of_a_vanished_vm_is_admitted() -> TestResult {
     admit_destroy_plan_json(&vanished, &owned, &manifest.managed_resource_shape)?;
 
     let held = read("destroy.json")?["prior_state"].clone();
-    let mut orphaning = vanished;
+    let mut orphaning = vanished.clone();
     orphaning["prior_state"] = held;
     assert!(admit_destroy_plan_json(&orphaning, &owned, &manifest.managed_resource_shape).is_err());
+
+    // molecule, 2026-12-01: when BOTH the VM and the NoCloud ISO vanished
+    // before Destroy, refresh drops both from prior_state and emits an empty
+    // resource_changes array while Terraform 1.9.8 still leaves the owned ISO's
+    // precondition check `unknown`.
+    let mut all_vanished = vanished;
+    all_vanished["resource_changes"] = serde_json::json!([]);
+    all_vanished["prior_state"]["values"]["root_module"]["resources"] = serde_json::json!([{
+        "address": "data.proxmox_qemu_vms.template",
+        "mode": "data",
+        "type": "proxmox_qemu_vms",
+        "name": "template",
+        "provider_name": "registry.terraform.io/indexyz/proxmox",
+        "schema_version": 0
+    }]);
+    admit_destroy_plan_json(&all_vanished, &owned, &manifest.managed_resource_shape)?;
+    admit_destroy_plan_json(
+        &all_vanished,
+        &["proxmox_nocloud_iso.bootstrap".to_string()],
+        &manifest.managed_resource_shape,
+    )?;
+
+    // Without refresh dropping the ISO, or with any forged check identity, the
+    // `unknown` check must remain closed.
+    assert!(shaula_core::plan::parse_plan(&all_vanished).is_err());
+    assert!(admit_destroy_plan_json(&all_vanished, &[], &manifest.managed_resource_shape).is_err());
+    for (member, bad) in [
+        ("name", serde_json::json!("forged")),
+        ("type", serde_json::json!("proxmox_qemu_vm")),
+        ("module", serde_json::json!("module.evil")),
+        ("to_display", serde_json::json!("proxmox_nocloud_iso.other")),
+    ] {
+        let mut forged = all_vanished.clone();
+        forged["checks"][0]["address"][member] = bad;
+        assert!(
+            admit_destroy_plan_json(&forged, &owned, &manifest.managed_resource_shape).is_err(),
+            "forged {member} must be rejected"
+        );
+    }
     Ok(())
 }
