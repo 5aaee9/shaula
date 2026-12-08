@@ -10,6 +10,9 @@ pub(super) struct PageQuery {
     condition: Condition,
     pub limit: usize,
     binding: String,
+    pub since: Option<i64>,
+    pub until: Option<i64>,
+    pub cursor_pos: Option<(i64, String)>,
 }
 
 /// A column of the paged view, addressed unqualified.
@@ -51,9 +54,9 @@ impl PageQuery {
             query.since,
             query.until,
         )?;
-        page.equal("fleet_key", query.fleet_key.as_deref())?;
-        page.equal("status", query.status.as_deref())?;
-        page.equal("repository", query.repository.as_deref())?;
+        page.equal_nocase("fleet_key", query.fleet_key.as_deref())?;
+        page.equal_exact("status", query.status.as_deref())?;
+        page.equal_nocase("repository", query.repository.as_deref())?;
         page.contains("job_name", query.job_name.as_deref())?;
         Ok(page)
     }
@@ -83,12 +86,12 @@ impl PageQuery {
             query.since,
             query.until,
         )?;
-        page.equal("fleet_key", query.fleet_key.as_deref())?;
-        page.equal("state", query.status.as_deref())?;
+        page.equal_nocase("fleet_key", query.fleet_key.as_deref())?;
+        page.equal_exact("state", query.status.as_deref())?;
         if query.association.as_deref() == Some("unassigned") {
             page.and(field("association_status").ne("verified"));
         } else {
-            page.equal("association_status", query.association.as_deref())?;
+            page.equal_exact("association_status", query.association.as_deref())?;
         }
         Ok(page)
     }
@@ -120,6 +123,9 @@ impl PageQuery {
             condition: Condition::all(),
             limit: limit as usize,
             binding,
+            since,
+            until,
+            cursor_pos: None,
         };
         if let Some(since) = since {
             result.and(field("created_at").gte(since));
@@ -138,6 +144,7 @@ impl PageQuery {
             if cursor.version != 1 || cursor.binding != result.binding || cursor.id.len() > 128 {
                 return Err(JobsReadError::InvalidQuery("cursor does not match query"));
             }
+            result.cursor_pos = Some((cursor.created_at, cursor.id.clone()));
             result.and(
                 field("created_at")
                     .lt(cursor.created_at)
@@ -153,7 +160,7 @@ impl PageQuery {
         self.condition = std::mem::replace(&mut self.condition, Condition::all()).add(expr);
     }
 
-    fn equal(&mut self, column: &str, value: Option<&str>) -> Result<(), JobsReadError> {
+    fn equal_nocase(&mut self, column: &str, value: Option<&str>) -> Result<(), JobsReadError> {
         if let Some(value) = value {
             validate_text(value)?;
             // `column = ? COLLATE NOCASE`: the bound value carries the collation.
@@ -161,6 +168,14 @@ impl PageQuery {
                 BinOper::Equal,
                 Expr::cust_with_expr("? COLLATE NOCASE", Expr::val(value)),
             ));
+        }
+        Ok(())
+    }
+
+    fn equal_exact(&mut self, column: &str, value: Option<&str>) -> Result<(), JobsReadError> {
+        if let Some(value) = value {
+            validate_text(value)?;
+            self.and(field(column).eq(value));
         }
         Ok(())
     }

@@ -28,7 +28,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::{oneshot, Mutex, Notify, RwLock};
 use uuid::Uuid;
 
 pub struct WorkerConfig {
@@ -46,7 +46,7 @@ pub struct Workers {
     executor: Arc<dyn Executor>,
     sessions: Mutex<HashMap<Uuid, Arc<Session>>>,
     stopping: AtomicBool,
-    launch_gate: Mutex<()>,
+    launch_gate: RwLock<()>,
     capacity: Arc<tokio::sync::Semaphore>,
     logs: Option<Arc<dyn shaula_core::operation_log::OperationLogSink>>,
     log_reader: Option<Arc<dyn shaula_core::operation_log::OperationLogReadPort>>,
@@ -66,7 +66,7 @@ impl Workers {
             executor,
             sessions: Mutex::new(HashMap::new()),
             stopping: AtomicBool::new(false),
-            launch_gate: Mutex::new(()),
+            launch_gate: RwLock::new(()),
             logs: None,
             log_reader: None,
             reaper: None,
@@ -120,6 +120,7 @@ impl Workers {
         drop(state);
         self.journal.fenced(&session.access, &identity).await?;
         session.fenced.store(true, Ordering::Release);
+        session.wake.notify_waiters();
         let _ = self.executor.release_fenced(&identity).await;
         Ok(())
     }
@@ -183,6 +184,7 @@ impl TemplateRuntimePort for Workers {
             state.created_result = Some(result);
             state.desired = Some(Directive::Create(reference));
         }
+        session.wake.notify_waiters();
         match self.receive(&session, receiver, request.timeout).await {
             Ok(result) => {
                 // Fence immediately on any post-plan Create failure so residual
@@ -248,6 +250,7 @@ impl TemplateRuntimePort for Workers {
             state.destroyed_result = Some(result);
             state.desired = Some(Directive::Destroy(reference));
         }
+        session.wake.notify_waiters();
         match self.receive(&session, receiver, request.timeout).await {
             Ok(result) => result,
             _ => {
@@ -302,6 +305,7 @@ impl TemplateRuntimePort for Workers {
             state.reconciled_result = Some(result);
             state.desired = Some(Directive::Reconcile(reference));
         }
+        session.wake.notify_waiters();
         match self.receive(&session, receiver, request.timeout).await {
             Ok(result) => result,
             _ => {

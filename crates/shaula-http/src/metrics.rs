@@ -116,18 +116,39 @@ impl Scrape {
     /// One complete scrape body; a failed ledger read fails the scrape as a
     /// whole rather than serving a partial snapshot.
     pub async fn render(&self) -> CoreResult<String> {
+        let (ready, generations, jobs, workers, fleet_rows) = tokio::try_join!(
+            async { Ok::<_, shaula_core::error::CoreError>(self.health.ready().await) },
+            self.ledger.generation_counts(),
+            self.ledger.job_counts(),
+            self.ledger.worker_phase_counts(),
+            self.ledger.fleet_metrics(),
+        )?;
         let mut out = Exposition::new();
         out.sample(&UP, &[], 1.0);
         out.sample(&BUILD_INFO, &[("version", env!("CARGO_PKG_VERSION"))], 1.0);
-        out.sample(&READY, &[], flag(self.health.ready().await));
+        out.sample(&READY, &[], flag(ready));
         out.sample(&STARTED, &[], self.started_at);
         let degraded = shaula_observability::degraded_exports() as f64;
         out.sample(&DEGRADED, &[], degraded);
-        for row in self.ledger.generation_counts().await? {
-            let labels = [("fleet", row.fleet_key.as_str()), ("state", &row.state)];
+        let mut cap_by_fleet: std::collections::HashMap<&str, (i64, i64)> =
+            std::collections::HashMap::new();
+        for row in &generations {
+            let labels = [
+                ("fleet", row.fleet_key.as_str()),
+                ("state", row.state.as_str()),
+            ];
             out.sample(&GENERATIONS, &labels, row.count as f64);
+            let entry = cap_by_fleet.entry(row.fleet_key.as_str()).or_insert((0, 0));
+            if row.state != shaula_core::lifecycle::GenerationState::Destroyed.as_str_repr() {
+                entry.1 = entry.1.saturating_add(row.count);
+            }
+            if shaula_core::lifecycle::GenerationState::from_str_repr(&row.state)
+                .is_ok_and(|s| s.counts_effective())
+            {
+                entry.0 = entry.0.saturating_add(row.count);
+            }
         }
-        for job in self.ledger.job_counts().await? {
+        for job in &jobs {
             let labels = [
                 ("fleet", job.fleet_key.as_str()),
                 ("backend", job.backend),
@@ -136,24 +157,62 @@ impl Scrape {
             ];
             out.sample(&JOBS, &labels, job.count as f64);
         }
-        for status in self.fleet_statuses().await? {
-            let fleet = [("fleet", status.fleet_key.as_str())];
-            let capacity = status.capacity;
-            out.sample(&DEMAND, &fleet, capacity.assigned_demand as f64);
-            out.sample(&TARGET, &fleet, capacity.target as f64);
-            out.sample(&EFFECTIVE, &fleet, capacity.effective as f64);
-            out.sample(&OCCUPANCY, &fleet, capacity.occupancy as f64);
-            let phase = [fleet[0], ("phase", status.phase.as_str())];
-            out.sample(&PHASE, &phase, 1.0);
-            let converged = status
-                .conditions
-                .iter()
-                .any(|c| c.condition_type == "Converged" && c.status);
-            out.sample(&CONVERGED, &fleet, flag(converged));
+        if let Some(fleet_rows) = fleet_rows {
+            for row in fleet_rows {
+                let fleet = [("fleet", row.fleet_key.as_str())];
+                let (effective, occupancy) = cap_by_fleet
+                    .get(row.fleet_key.as_str())
+                    .copied()
+                    .unwrap_or((0, 0));
+                let capacity_policy = row
+                    .spec_json
+                    .as_deref()
+                    .and_then(|json| {
+                        serde_json::from_str::<shaula_core::fleet::FleetSpec>(json).ok()
+                    })
+                    .map(|spec| spec.capacity);
+                let target = match &capacity_policy {
+                    Some(policy) => shaula_core::capacity::target(
+                        policy,
+                        &shaula_core::capacity::AssignedDemand {
+                            total_assigned_jobs: row.assigned_demand,
+                        },
+                    ),
+                    None => occupancy,
+                };
+                out.sample(&DEMAND, &fleet, row.assigned_demand as f64);
+                out.sample(&TARGET, &fleet, target as f64);
+                out.sample(&EFFECTIVE, &fleet, effective as f64);
+                out.sample(&OCCUPANCY, &fleet, occupancy as f64);
+                let phase = [fleet[0], ("phase", row.phase.as_str())];
+                out.sample(&PHASE, &phase, 1.0);
+                let converged = row.observed_revision == row.desired_revision
+                    && row.phase == "Ready"
+                    && capacity_policy.is_some()
+                    && effective == target
+                    && occupancy == target;
+                out.sample(&CONVERGED, &fleet, flag(converged));
+            }
+        } else {
+            for status in self.fleet_statuses().await? {
+                let fleet = [("fleet", status.fleet_key.as_str())];
+                let capacity = status.capacity;
+                out.sample(&DEMAND, &fleet, capacity.assigned_demand as f64);
+                out.sample(&TARGET, &fleet, capacity.target as f64);
+                out.sample(&EFFECTIVE, &fleet, capacity.effective as f64);
+                out.sample(&OCCUPANCY, &fleet, capacity.occupancy as f64);
+                let phase = [fleet[0], ("phase", status.phase.as_str())];
+                out.sample(&PHASE, &phase, 1.0);
+                let converged = status
+                    .conditions
+                    .iter()
+                    .any(|c| c.condition_type == "Converged" && c.status);
+                out.sample(&CONVERGED, &fleet, flag(converged));
+            }
         }
         let mut occupied: i64 = 0;
         let mut quarantined: i64 = 0;
-        for row in self.ledger.worker_phase_counts().await? {
+        for row in workers {
             let phase = worker_phase(&row.phase);
             out.sample(&LIFECYCLE_WORKERS, &[("phase", phase)], row.count as f64);
             if row.phase != "completed" {

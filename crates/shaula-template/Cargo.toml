@@ -7,6 +7,7 @@ license.workspace = true
 description = "Artifact/workspace management and Terraform subprocess runtime"
 
 [dependencies]
+aho-corasick = "1.1"
 shaula-core = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }

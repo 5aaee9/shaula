@@ -73,8 +73,18 @@ fn execute() -> StateResult<()> {
 fn validate(launch: &LaunchEnvelope) -> StateResult<()> {
     launch.validate()?;
     let exe = std::env::current_exe().map_err(|_| StateError::Unavailable)?;
-    let bytes = std::fs::read(exe).map_err(|_| StateError::Unavailable)?;
-    if format!("sha256:{}", hex::encode(Sha256::digest(bytes))) != launch.executable_digest {
+    let mut file = std::fs::File::open(exe).map_err(|_| StateError::Unavailable)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        use std::io::Read as _;
+        let read = file.read(&mut buf).map_err(|_| StateError::Unavailable)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
+    if format!("sha256:{}", hex::encode(hasher.finalize())) != launch.executable_digest {
         return Err(StateError::Conflict);
     }
     for (path, root) in [

@@ -57,14 +57,17 @@ pub(super) enum Admission {
 
 impl Sessions {
     pub(super) fn admission(&mut self, id: &str) -> Result<Admission, AuthError> {
-        self.evict();
-        let session = self.sessions.get_mut(id).ok_or(AuthError::Unauthorized)?;
         let now = Instant::now();
+        self.maybe_evict(now);
+        let session = self.sessions.get_mut(id).ok_or(AuthError::Unauthorized)?;
         if session.expires > now && session.idle > now {
             session.idle = now + Duration::from_secs(900);
             return Ok(Admission::Fresh(session.identity.clone()));
         }
-        let grant = session.refresh.as_ref().ok_or(AuthError::Unauthorized)?;
+        let Some(grant) = session.refresh.as_ref() else {
+            self.sessions.remove(id);
+            return Err(AuthError::Unauthorized);
+        };
         match &session.renewal {
             RenewalState::Running(flight) => Ok(Admission::Wait(flight.subscribe())),
             RenewalState::Backoff { until, error } if *until > now => Err(*error),

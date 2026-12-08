@@ -107,11 +107,24 @@ impl Store {
             // Optional projection failure leaves the independently read ledger usable.
             if let Ok(rows) = rows {
                 truncated = rows.len() > 21;
+                let mut guard_cache: Vec<(Guard, bool)> = Vec::new();
                 for payload in rows.into_iter().take(21) {
                     let Ok(mut o) = serde_json::from_str::<DecisionObservation>(&payload) else {
                         continue;
                     };
-                    if o.version != 1 || !super::guard_valid(&tx, &o.guard).await? {
+                    if o.version != 1 {
+                        continue;
+                    }
+                    let valid = if let Some((_, cached)) =
+                        guard_cache.iter().find(|(seen, _)| *seen == o.guard)
+                    {
+                        *cached
+                    } else {
+                        let valid = super::guard_valid(&tx, &o.guard).await?;
+                        guard_cache.push((o.guard.clone(), valid));
+                        valid
+                    };
+                    if !valid {
                         continue;
                     }
                     if !self.diagnostics.current(&o) {

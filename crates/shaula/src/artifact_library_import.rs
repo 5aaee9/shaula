@@ -36,7 +36,18 @@ impl DbArtifactPublisher {
         Ok(())
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) async fn sync_defaults(&self, roots: &[PathBuf], now: i64) -> CoreResult<()> {
+        let empty = std::collections::HashSet::new();
+        self.sync_defaults_with_verified(roots, now, &empty).await
+    }
+
+    pub(super) async fn sync_defaults_with_verified(
+        &self,
+        roots: &[PathBuf],
+        now: i64,
+        verified: &std::collections::HashSet<String>,
+    ) -> CoreResult<()> {
         let mut entries = BTreeMap::new();
         for root in roots {
             let root = root.clone();
@@ -57,7 +68,11 @@ impl DbArtifactPublisher {
                 .await
                 .map_err(storage)??;
             let digest = format!("sha256:{}", hex::encode(Sha256::digest(&bytes)));
-            self.save(bytes, digest.clone(), now, true).await?;
+            if verified.contains(&digest) {
+                manifest.validate_new_container_profile()?;
+            } else {
+                self.save(bytes, digest.clone(), now, true).await?;
+            }
             sources.push(TemplateSource {
                 key,
                 artifact_digest: digest,

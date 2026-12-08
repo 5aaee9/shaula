@@ -12,18 +12,53 @@ pub struct JobProjection {
 
 pub fn project_observations(observations: &[JobObservation]) -> JobProjection {
     let metadata = merge_metadata(observations);
-    let conflict = observations.iter().any(|left| {
-        left.association_status == AssociationStatus::Ambiguous
-            || observations
-                .iter()
-                .any(|right| left.metadata.identity_conflicts(&right.metadata))
-    });
+    let mut first_owner: Option<&str> = None;
+    let mut first_repo: Option<&str> = None;
+    let mut first_run: Option<i64> = None;
+    let mut conflict = false;
+    let mut any_verified = false;
+    for obs in observations {
+        if obs.association_status == AssociationStatus::Ambiguous {
+            conflict = true;
+            break;
+        }
+        if obs.association_status == AssociationStatus::Verified {
+            any_verified = true;
+        }
+        if let Some(owner) = obs.metadata.owner_name.as_deref() {
+            match first_owner {
+                Some(prev) if prev != owner => {
+                    conflict = true;
+                    break;
+                }
+                None => first_owner = Some(owner),
+                _ => {}
+            }
+        }
+        if let Some(repo) = obs.metadata.repository_name.as_deref() {
+            match first_repo {
+                Some(prev) if prev != repo => {
+                    conflict = true;
+                    break;
+                }
+                None => first_repo = Some(repo),
+                _ => {}
+            }
+        }
+        if let Some(run) = obs.metadata.workflow_run_id {
+            match first_run {
+                Some(prev) if prev != run => {
+                    conflict = true;
+                    break;
+                }
+                None => first_run = Some(run),
+                _ => {}
+            }
+        }
+    }
     let association_status = if conflict {
         AssociationStatus::Ambiguous
-    } else if observations
-        .iter()
-        .any(|o| o.association_status == AssociationStatus::Verified)
-    {
+    } else if any_verified {
         AssociationStatus::Verified
     } else {
         AssociationStatus::Unverified

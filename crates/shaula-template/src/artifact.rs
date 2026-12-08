@@ -2,6 +2,7 @@
 //! and atomic publication. Publication is the high-trust remote-code
 //! admission surface, so every hazard fails closed.
 
+use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
@@ -41,7 +42,7 @@ pub fn verify_digest(bytes: &[u8], declared: &str) -> CoreResult<String> {
 
 /// Validates one entry path inside an archive: relative, contained, no
 /// traversal, no absolute/UNC/device forms, no duplicate normalization.
-fn sanitize_entry_path(raw: &Path, seen: &mut Vec<String>) -> CoreResult<PathBuf> {
+fn sanitize_entry_path(raw: &Path, seen: &mut HashSet<String>) -> CoreResult<PathBuf> {
     let text = raw
         .to_str()
         .ok_or_else(|| err("archive entry path is not valid UTF-8"))?;
@@ -64,10 +65,9 @@ fn sanitize_entry_path(raw: &Path, seen: &mut Vec<String>) -> CoreResult<PathBuf
         return Err(err("empty archive entry path"));
     }
     let normalized = clean.to_string_lossy().replace('\\', "/").to_lowercase();
-    if seen.contains(&normalized) {
+    if !seen.insert(normalized) {
         return Err(err("duplicate normalized path inside archive"));
     }
-    seen.push(normalized);
     Ok(clean)
 }
 
@@ -80,7 +80,7 @@ pub fn extract_tar_gz(bytes: &[u8], dest: &Path, max_expansion: u64) -> CoreResu
     archive.set_unpack_xattrs(false);
     archive.set_overwrite(true);
 
-    let mut seen: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
     let mut total: u64 = 0;
     let entries = archive
         .entries()
@@ -124,6 +124,89 @@ pub fn extract_tar_gz(bytes: &[u8], dest: &Path, max_expansion: u64) -> CoreResu
         }
     }
     Ok(())
+}
+
+/// Computes the exact same [`crate::workspace::template_files_digest`] over a
+/// gzipped tarball in memory without creating a scratch tempdir on disk.
+/// Returns `Ok(None)` when the expanded archive exceeds `in_memory_limit` so
+/// the caller can fall back to bounded tempdir extraction.
+pub(crate) fn template_files_digest_in_memory(
+    bytes: &[u8],
+    max_expansion: u64,
+    in_memory_limit: u64,
+) -> CoreResult<Option<String>> {
+    let decoder = GzDecoder::new(bytes);
+    let mut archive = tar::Archive::new(decoder);
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut total: u64 = 0;
+    let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut has_main = false;
+    let mut has_manifest = false;
+    let mut has_lock = false;
+
+    let entries = archive
+        .entries()
+        .map_err(|e| err(format!("archive unreadable: {e}")))?;
+    let mut count = 0usize;
+    for entry in entries {
+        let mut entry = entry.map_err(|e| err(format!("archive entry unreadable: {e}")))?;
+        count += 1;
+        if count > MAX_ARCHIVE_ENTRIES {
+            return Err(err("archive contains too many entries"));
+        }
+        let entry_type = entry.header().entry_type();
+        match entry_type {
+            EntryType::Regular | EntryType::Directory => {}
+            _ => return Err(err("link, device or special entry inside archive")),
+        }
+        let entry_path = entry
+            .path()
+            .map_err(|e| err(format!("archive entry path invalid: {e}")))?;
+        let relative = sanitize_entry_path(entry_path.as_ref(), &mut seen)?;
+        if entry_type == EntryType::Regular {
+            let size = entry.size();
+            total = total
+                .checked_add(size)
+                .ok_or_else(|| err("archive expansion exceeds limit"))?;
+            if total > max_expansion {
+                return Err(err("archive expansion exceeds limit"));
+            }
+            if total > in_memory_limit {
+                return Ok(None);
+            }
+            if relative == Path::new("main.tf") {
+                has_main = true;
+            } else if relative == Path::new("profile.yaml") {
+                has_manifest = true;
+            } else if relative == Path::new(".terraform.lock.hcl") {
+                has_lock = true;
+            }
+            if crate::workspace::engine_generated(&relative) {
+                continue;
+            }
+            let mut content = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+            entry
+                .read_to_end(&mut content)
+                .map_err(|e| err(format!("cannot read archive entry: {e}")))?;
+            files.push((relative, content));
+        }
+    }
+    if !(has_main && has_manifest && has_lock) {
+        return Err(err("template archive missing required files"));
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut hasher = Sha256::new();
+    for (rel, content) in &files {
+        let canonical: String = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        hasher.update(canonical.as_bytes());
+        hasher.update([0]);
+        hasher.update(content);
+    }
+    Ok(Some(format!("sha256:{}", hex::encode(hasher.finalize()))))
 }
 
 /// The artifact store rooted at a configured directory.

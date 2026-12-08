@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+#[cfg(test)]
 use serde_json::{json, Value};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
@@ -13,8 +14,11 @@ use tracing_subscriber::EnvFilter;
 
 use crate::traces::{Message, TraceLayer, TRACE_BUFFER};
 
+mod otlp_metrics;
 pub mod prometheus;
 mod traces;
+
+use otlp_metrics::OtlpExporter;
 
 static EXPORTER: OnceLock<Arc<OtlpExporter>> = OnceLock::new();
 static TRACE_INITIALIZED: OnceLock<()> = OnceLock::new();
@@ -91,10 +95,9 @@ pub fn init(service_name: &str, endpoint: Option<&str>) -> TelemetryGuard {
             count_degraded_export(1);
         }
     }
-    let metrics_exporter = collector.as_ref().map(|collector| OtlpExporter {
-        endpoint: collector.clone(),
-        service_name: service_name.to_owned(),
-    });
+    let metrics_exporter = collector
+        .as_ref()
+        .map(|collector| OtlpExporter::new(collector.clone(), service_name.to_owned()));
     let _ = tracing_subscriber::registry()
         .with(filter)
         .with(
@@ -184,27 +187,6 @@ pub fn parse_collector_endpoint(endpoint: &str) -> Result<CollectorEndpoint, Str
 
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(5);
 
-struct OtlpExporter {
-    endpoint: CollectorEndpoint,
-    service_name: String,
-}
-
-impl OtlpExporter {
-    fn submit_metric(&self, operation: MetricOperation, result: MetricResult, delta: u64) {
-        let payload = build_payload(&self.service_name, operation, result, delta);
-        match Handle::try_current() {
-            Ok(handle) => {
-                let endpoint = self.endpoint.clone();
-                let path = endpoint.signal_path("metrics");
-                handle.spawn(post_payload(endpoint, path, payload.to_string(), 1));
-            }
-            // Outside a runtime there is no way to export; the event joins
-            // the degraded counter instead of being silently dropped.
-            Err(_) => count_degraded_export(1),
-        }
-    }
-}
-
 /// One bounded export attempt: a plain HTTP/1.1 POST, fire-and-forget.
 /// Failures only bump the in-process degraded counter and log at debug —
 /// a missing collector never fails lifecycle work.
@@ -261,6 +243,7 @@ async fn exchange(endpoint: &CollectorEndpoint, path: &str, body: &str) -> std::
 /// Builds the single-metric OTLP/HTTP JSON body: one DELTA monotonic sum of
 /// `shaula.operations.total` carrying only the finite `operation`/`result`
 /// labels (spec 0001 §13.2 attribute allowlist).
+#[cfg(test)]
 fn build_payload(
     service_name: &str,
     operation: MetricOperation,
@@ -307,6 +290,18 @@ pub enum MetricOperation {
     DiagnosticWrite,
 }
 impl MetricOperation {
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            Self::Http => 0,
+            Self::Registry => 1,
+            Self::Reconcile => 2,
+            Self::Runner => 3,
+            Self::IaC => 4,
+            Self::Exporter => 5,
+            Self::DiagnosticDrop => 6,
+            Self::DiagnosticWrite => 7,
+        }
+    }
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Http => "http",
@@ -327,6 +322,13 @@ pub enum MetricResult {
     Degraded,
 }
 impl MetricResult {
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            Self::Ok => 0,
+            Self::Failed => 1,
+            Self::Degraded => 2,
+        }
+    }
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Ok => "ok",
@@ -355,14 +357,7 @@ impl TelemetryHandle {
     /// the in-process degraded-export counter, so degradation reporting can
     /// never recurse into the failing exporter.
     pub fn record(&self, operation: MetricOperation, result: MetricResult, delta: u64) {
-        prometheus::count(
-            &OPERATIONS,
-            &[
-                ("operation", operation.as_str()),
-                ("result", result.as_str()),
-            ],
-            delta,
-        );
+        prometheus::count_operation(operation.index(), result.index(), delta);
         if operation == MetricOperation::Exporter {
             count_degraded_export(delta);
         } else if let Some(exporter) = EXPORTER.get() {

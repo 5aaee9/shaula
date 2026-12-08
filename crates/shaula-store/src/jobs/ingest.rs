@@ -159,11 +159,11 @@ impl Store {
                 .await?;
             affected.extend(candidates);
         }
-        for id in affected {
-            association::refresh_job(tx, &id).await?;
+        for id in &affected {
+            association::refresh_job(tx, id).await?;
         }
         for runner in runners {
-            association::refresh_runner_jobs(tx, &scope.key, runner).await?;
+            association::refresh_runner_jobs_excluding(tx, &scope.key, runner, &affected).await?;
         }
         Ok(())
     }

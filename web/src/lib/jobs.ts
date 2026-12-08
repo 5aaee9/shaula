@@ -154,7 +154,7 @@ function subscribeVisibility(listener: () => void) {
 export function usePageVisible() {
   return useSyncExternalStore(subscribeVisibility, () => document.visibilityState === "visible");
 }
-export function useHistory<T>(path: string, enabled: boolean) {
+export function useHistory<T>(path: string, enabled: boolean, poll = true) {
   const backoff = useRef({ path, error: 0, success: 0, count: 0 });
   const visible = usePageVisible();
   return useQuery({
@@ -176,6 +176,7 @@ export function useHistory<T>(path: string, enabled: boolean) {
         attempt.count += 1;
       }
       if (
+        !poll ||
         !visible ||
         (state.error instanceof ApiError && [401, 403, 404].includes(state.error.status))
       )

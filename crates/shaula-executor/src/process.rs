@@ -45,12 +45,7 @@ impl ExecExecutor {
     }
     pub fn new(executable: PathBuf, root: PathBuf) -> StateResult<Self> {
         let executable = std::fs::canonicalize(executable).map_err(|_| StateError::Unavailable)?;
-        let digest = format!(
-            "sha256:{}",
-            hex::encode(Sha256::digest(
-                std::fs::read(&executable).map_err(|_| StateError::Unavailable)?
-            ))
-        );
+        let digest = hash_file(&executable)?;
         let root = containment::root(&root)?;
         if !Self::delegated_root()?.starts_with(&root) {
             return Err(StateError::Invalid);
@@ -279,4 +274,19 @@ impl Executor for ExecExecutor {
         let _ = std::fs::remove_dir(&path);
         FenceOutcome::Fenced
     }
+}
+
+fn hash_file(path: &std::path::Path) -> StateResult<String> {
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path).map_err(|_| StateError::Unavailable)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buf).map_err(|_| StateError::Unavailable)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
+    Ok(format!("sha256:{}", hex::encode(hasher.finalize())))
 }

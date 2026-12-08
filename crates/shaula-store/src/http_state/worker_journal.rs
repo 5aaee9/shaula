@@ -34,10 +34,8 @@ impl WorkerJournal for SqliteWorkerJournal {
         self.backend.authenticate_worker(access).await?;
         let record = self
             .backend
-            .recovery_records()
+            .recovery_record_for(&access.claim.generation_id.to_string())
             .await?
-            .into_iter()
-            .find(|record| record.generation_id == access.claim.generation_id.to_string())
             .ok_or(StateError::Conflict)?;
         if record.phase != "fenced" {
             return Err(StateError::Conflict);

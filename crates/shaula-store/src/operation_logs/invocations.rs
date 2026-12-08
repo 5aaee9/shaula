@@ -25,7 +25,10 @@ impl OperationLogArchive {
         let position = query.position_for(generation_id)?;
         let mut select = log_invocations::Entity::find()
             .select_only()
-            .column(log_invocations::Column::Id)
+            .columns([
+                log_invocations::Column::RecordJson,
+                log_invocations::Column::RetainedBytes,
+            ])
             .filter(log_invocations::Column::GenerationId.eq(generation_id));
         if let Some((started, id)) = position {
             select = select.filter(
@@ -38,16 +41,16 @@ impl OperationLogArchive {
             .order_by(started_at(), Order::Desc)
             .order_by_desc(log_invocations::Column::Id)
             .limit(u64::try_from(limit + 1).map_err(|_| unavailable())?);
-        let _reader = self.writer.lock().await;
-        let ids = select
-            .into_tuple::<String>()
+        let _reader = self.writer.read().await;
+        let rows = select
+            .into_tuple::<(String, i64)>()
             .all(self.store.connection())
             .await
             .map_err(|_| unavailable())?;
-        let more = ids.len() > limit;
+        let more = rows.len() > limit;
         let mut items = Vec::with_capacity(limit);
-        for id in ids.into_iter().take(limit) {
-            items.push(self.load(&id).await?);
+        for (json, retained) in rows.into_iter().take(limit) {
+            items.push(Self::decode_invocation(&json, retained)?);
         }
         let next_cursor = if more {
             items
@@ -70,20 +73,23 @@ impl OperationLogArchive {
         generation_id: &str,
         operation: &str,
     ) -> CoreResult<Option<Invocation>> {
-        let id = log_invocations::Entity::find()
+        let row = log_invocations::Entity::find()
             .select_only()
-            .column(log_invocations::Column::Id)
+            .columns([
+                log_invocations::Column::RecordJson,
+                log_invocations::Column::RetainedBytes,
+            ])
             .filter(log_invocations::Column::GenerationId.eq(generation_id))
             .filter(log_invocations::Column::Operation.eq(operation))
             .order_by(started_at(), Order::Desc)
             .order_by_desc(log_invocations::Column::Ordinal)
             .order_by_desc(log_invocations::Column::Id)
-            .into_tuple::<String>()
+            .into_tuple::<(String, i64)>()
             .one(self.store.connection())
             .await
             .map_err(|_| unavailable())?;
-        match id {
-            Some(id) => Ok(Some(self.load(&id).await?)),
+        match row {
+            Some((json, retained)) => Ok(Some(Self::decode_invocation(&json, retained)?)),
             None => Ok(None),
         }
     }

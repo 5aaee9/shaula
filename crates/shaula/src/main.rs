@@ -86,27 +86,24 @@ fn main() {
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "job") {
         std::process::exit(job::dispatch());
     }
+    if let Some(code) = shaula_template::ssh_helper::dispatch() {
+        std::process::exit(code);
+    }
+    // The engine fence supervisor (R7-06/R9-09) re-executes THIS binary
+    // with a hidden internal marker. Dispatch before booting Tokio so every
+    // Terraform subprocess skips multi-threaded runtime initialization.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == shaula_template::engine::engine_supervisor::FENCE_ARG)
+    {
+        let raw: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(shaula_template::engine::engine_supervisor::run_fence_supervisor(&raw));
+    }
     run_cli();
 }
 
 #[tokio::main]
 async fn run_cli() {
-    if let Some(code) = shaula_template::ssh_helper::dispatch() {
-        std::process::exit(code);
-    }
-    // The engine fence supervisor (R7-06/R9-09) re-executes THIS binary
-    // with a hidden internal marker. It must never reach the CLI parser
-    // and must never log: its stdio belongs to the engine invocation.
-    {
-        let raw: Vec<String> = std::env::args().skip(1).collect();
-        if raw.first().map(String::as_str)
-            == Some(shaula_template::engine::engine_supervisor::FENCE_ARG)
-        {
-            std::process::exit(
-                shaula_template::engine::engine_supervisor::run_fence_supervisor(&raw[1..]),
-            );
-        }
-    }
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) if !error.use_stderr() => error.exit(),

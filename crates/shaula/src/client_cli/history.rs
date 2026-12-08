@@ -277,6 +277,8 @@ pub(super) async fn logs(client: &Client, action: LogAction) -> Result<Outcome, 
                 ..Outcome::data(Value::Null)
             });
         }
-        tokio::select! {_=tokio::time::sleep(std::time::Duration::from_secs(1))=>{},_=tokio::signal::ctrl_c()=>{return Ok(Outcome{code:130,partial:true,..Outcome::data(Value::Null)});}}
+        if idle {
+            tokio::select! {_=tokio::time::sleep(std::time::Duration::from_secs(1))=>{},_=tokio::signal::ctrl_c()=>{return Ok(Outcome{code:130,partial:true,..Outcome::data(Value::Null)});}}
+        }
     }
 }

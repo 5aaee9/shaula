@@ -83,7 +83,7 @@ impl Store {
         &self,
         key: &str,
     ) -> StoreResult<Vec<AuthDependentTarget>> {
-        let tx = self.begin().await?;
+        let tx = self.begin_read().await?;
         let result = self.auth_live_dependents_tx(&tx, key).await?;
         tx.commit().await?;
         Ok(result)

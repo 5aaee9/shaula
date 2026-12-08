@@ -8,17 +8,23 @@ use shaula_core::registry::template_library::ArtifactCache;
 use shaula_core::registry::{TemplateArtifactMetadata, TemplateSource, TemplateVariables};
 use shaula_http::router::ArtifactPublisher;
 use shaula_store::Store;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 const MAX_ARCHIVE: u64 = 64 * 1024 * 1024;
 const MAX_EXPANSION: u64 = 256 * 1024 * 1024;
+const MAX_CACHED_VARIABLES: usize = 256;
 
 pub(crate) struct DbArtifactPublisher {
     store: Store,
     root: PathBuf,
     /// Extraction/publication is serialized so two publishers cannot race the
     /// same filesystem cache; DB unique constraints independently fence writes.
-    cache_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
+    cache_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Content-addressed cache of discovered variables keyed by verified digest.
+    /// Entries are only returned after re-verifying the DB archive's SHA-256.
+    variables_cache: Arc<Mutex<HashMap<String, TemplateVariables>>>,
 }
 
 impl DbArtifactPublisher {
@@ -26,19 +32,23 @@ impl DbArtifactPublisher {
         Self {
             store,
             root,
-            cache_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+            cache_lock: Arc::new(tokio::sync::Mutex::new(())),
+            variables_cache: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
     pub(crate) async fn initialize(&self, defaults: &[PathBuf], now: i64) -> CoreResult<()> {
         self.import_legacy(now).await?;
+        let mut verified = HashSet::new();
         for digest in self
             .store
             .artifact_archive_digests()
             .await
             .map_err(storage)?
         {
-            self.ensure_cached(&digest).await?;
+            if self.ensure_cached(&digest).await? {
+                verified.insert(digest);
+            }
         }
         for digest in self
             .store
@@ -46,12 +56,17 @@ impl DbArtifactPublisher {
             .await
             .map_err(storage)?
         {
+            if verified.contains(&digest) {
+                continue;
+            }
             if !self.ensure_cached(&digest).await? {
                 return Err(CoreError::new(ReasonCode::StorageUnavailable,
                     "referenced template archive is missing; restore its original digest-addressed archive"));
             }
+            verified.insert(digest);
         }
-        self.sync_defaults(defaults, now).await?;
+        self.sync_defaults_with_verified(defaults, now, &verified)
+            .await?;
         Ok(())
     }
 
@@ -168,10 +183,28 @@ impl ArtifactPublisher for DbArtifactPublisher {
         else {
             return Ok(None);
         };
-        let digest = digest.to_owned();
+        let digest_owned = digest.to_owned();
+        let cache = Arc::clone(&self.variables_cache);
         tokio::task::spawn_blocking(move || {
-            let temp = extract_verified(&bytes, &digest, storage)?;
-            shaula_template::variables::discover_variables(temp.path(), &digest).map(Some)
+            // Always verify DB archive bytes cryptographically so corruption fails closed.
+            shaula_template::artifact::verify_digest(&bytes, &digest_owned).map_err(storage)?;
+            if let Ok(guard) = cache.lock() {
+                if let Some(cached) = guard.get(&digest_owned) {
+                    return Ok(Some(cached.clone()));
+                }
+            }
+            let temp = tempfile::tempdir().map_err(storage)?;
+            shaula_template::artifact::extract_tar_gz(&bytes, temp.path(), MAX_EXPANSION)
+                .map_err(storage)?;
+            let discovered =
+                shaula_template::variables::discover_variables(temp.path(), &digest_owned)?;
+            if let Ok(mut guard) = cache.lock() {
+                if guard.len() >= MAX_CACHED_VARIABLES {
+                    guard.clear();
+                }
+                guard.insert(digest_owned, discovered.clone());
+            }
+            Ok(Some(discovered))
         })
         .await
         .map_err(|_| storage("variable discovery task failed"))?

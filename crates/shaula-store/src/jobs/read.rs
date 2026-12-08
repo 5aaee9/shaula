@@ -20,7 +20,7 @@ use crate::{Store, StoreResult};
 impl JobsReadPort for Store {
     async fn list_jobs(&self, query: JobsQuery) -> Result<JobsPage, JobsReadError> {
         let page = PageQuery::jobs(&query)?;
-        let found = select_rows(self.connection(), &page.select(views::jobs()))
+        let found = select_rows(self.connection(), &views::jobs_page(&query, &page))
             .await
             .map_err(unavailable)?;
         let items: Vec<JobSummary> = found
@@ -41,10 +41,9 @@ impl JobsReadPort for Store {
             .begin()
             .await
             .map_err(|_| JobsReadError::Unavailable)?;
-        let job = views::from_view(views::jobs())
-            .and_where(Expr::col(Alias::new("id")).eq(id))
-            .to_owned();
-        let found = select_rows(&tx, &job).await.map_err(unavailable)?;
+        let found = select_rows(&tx, &views::job_by_id(id))
+            .await
+            .map_err(unavailable)?;
         let Some(row) = found.first() else {
             return Ok(None);
         };

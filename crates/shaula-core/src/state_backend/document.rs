@@ -22,7 +22,7 @@ struct Header {
     lineage: String,
     serial: i64,
     resources: Vec<Resource>,
-    outputs: serde_json::Map<String, serde_json::Value>,
+    outputs: OutputsCheck,
 }
 
 #[derive(Deserialize)]
@@ -32,7 +32,94 @@ struct Resource {
     resource_type: String,
     name: String,
     provider: String,
-    instances: Vec<serde_json::Map<String, serde_json::Value>>,
+    instances: InstanceCount,
+}
+
+/// Validates that a JSON value is an object without allocating a DOM tree.
+struct JsonObjectMarker;
+
+impl<'de> Deserialize<'de> for JsonObjectMarker {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = JsonObjectMarker;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON object")
+            }
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                while map
+                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Ok(JsonObjectMarker)
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
+}
+
+/// Validates `outputs` is a map whose values are all JSON objects without allocating.
+struct OutputsCheck;
+
+impl<'de> Deserialize<'de> for OutputsCheck {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = OutputsCheck;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a map of output objects")
+            }
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                while map
+                    .next_entry::<serde::de::IgnoredAny, JsonObjectMarker>()?
+                    .is_some()
+                {}
+                Ok(OutputsCheck)
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
+}
+
+/// Counts instance objects in `resources[].instances` without allocating a DOM tree.
+struct InstanceCount(u64);
+
+impl<'de> Deserialize<'de> for InstanceCount {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = InstanceCount;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an array of instance objects")
+            }
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::SeqAccess<'de>,
+            {
+                let mut count = 0u64;
+                while seq.next_element::<JsonObjectMarker>()?.is_some() {
+                    count = count.saturating_add(1);
+                }
+                Ok(InstanceCount(count))
+            }
+        }
+        deserializer.deserialize_seq(Visitor)
+    }
 }
 
 impl StateDocument {
@@ -45,6 +132,7 @@ impl StateDocument {
             return Err(StateError::TooLarge);
         }
         let header: Header = serde_json::from_slice(&bytes).map_err(|_| StateError::Invalid)?;
+        let _ = &header.outputs;
         if header.version != 4
             || header.serial < 0
             || header.lineage.is_empty()
@@ -59,18 +147,15 @@ impl StateDocument {
         {
             return Err(StateError::Invalid);
         }
-        if header.outputs.values().any(|v| !v.is_object()) {
-            return Err(StateError::Invalid);
-        }
         let managed_empty = header
             .resources
             .iter()
-            .all(|r| r.mode != "managed" || r.instances.is_empty());
+            .all(|r| r.mode != "managed" || r.instances.0 == 0);
         let mut managed_counts = BTreeMap::new();
         for resource in header.resources.iter().filter(|r| r.mode == "managed") {
             *managed_counts
                 .entry(resource.resource_type.clone())
-                .or_insert(0) += resource.instances.len() as u64;
+                .or_insert(0) += resource.instances.0;
         }
         Ok(Self {
             bytes,

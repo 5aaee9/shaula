@@ -30,7 +30,9 @@ pub(crate) fn local_host(host: &str) -> bool {
 }
 
 pub(crate) fn ssh_host(host: &str) -> bool {
-    regex::Regex::new(SSH_HOST_PATTERN).is_ok_and(|pattern| pattern.is_match(host))
+    static RE: std::sync::LazyLock<Option<regex::Regex>> =
+        std::sync::LazyLock::new(|| regex::Regex::new(SSH_HOST_PATTERN).ok());
+    RE.as_ref().is_some_and(|pattern| pattern.is_match(host))
         && url::Url::parse(host).is_ok_and(|url| url.port() != Some(0))
 }
 

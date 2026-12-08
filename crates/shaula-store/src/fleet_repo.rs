@@ -17,11 +17,13 @@ impl Store {
             .await?)
     }
 
-    pub(crate) async fn fleet_list(&self) -> StoreResult<Vec<fleets::Model>> {
-        Ok(fleets::Entity::find()
+    pub(crate) async fn fleet_count(&self) -> StoreResult<usize> {
+        use sea_orm::PaginatorTrait;
+        let count = fleets::Entity::find()
             .filter(fleets::Column::Tombstone.eq(false))
-            .all(self.connection())
-            .await?)
+            .count(self.connection())
+            .await?;
+        Ok(usize::try_from(count).unwrap_or(usize::MAX))
     }
 
     pub(crate) async fn fleet_revision_latest(

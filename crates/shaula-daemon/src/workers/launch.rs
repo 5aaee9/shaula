@@ -6,8 +6,11 @@ impl Workers {
     pub async fn shutdown(&self, deadline: Duration) -> StateResult<()> {
         self.stopping.store(true, Ordering::Release);
         self.capacity.close();
-        let _launch = self.launch_gate.lock().await;
+        let _launch = self.launch_gate.write().await;
         let sessions: Vec<_> = self.sessions.lock().await.values().cloned().collect();
+        for session in &sessions {
+            session.wake.notify_waiters();
+        }
         let until = tokio::time::Instant::now() + deadline;
         let outcomes = futures::future::join_all(sessions.into_iter().map(|session| async move {
             while tokio::time::Instant::now() < until {
@@ -62,7 +65,7 @@ impl Workers {
             .acquire_owned()
             .await
             .map_err(|_| StateError::Unavailable)?;
-        let launch = self.launch_gate.lock().await;
+        let launch = self.launch_gate.read().await;
         if self.stopping.load(Ordering::Acquire) {
             return Err(StateError::Unavailable);
         }
@@ -82,6 +85,7 @@ impl Workers {
             }
         }
         let admission = self.journal.admission(id).await?;
+        let verifier = admission.control.verifier();
         let access = ControlAccess {
             claim: admission.claim.clone(),
             capability: admission.control.clone(),
@@ -89,6 +93,8 @@ impl Workers {
         let (prepared, receiver) = oneshot::channel();
         let session = Arc::new(Session {
             access,
+            verifier,
+            wake: Notify::new(),
             workspace: workspace.to_owned(),
             artifact: artifact.to_owned(),
             digest: digest.to_owned(),

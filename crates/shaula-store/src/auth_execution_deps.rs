@@ -170,9 +170,13 @@ impl Store {
                 .ok_or_else(|| StoreError::Corrupt("generation auth reference missing".into()))?;
             references.push((reference, spec));
         }
+        let mut seen_refs = std::collections::HashSet::new();
         let mut result = Vec::new();
         for (reference, spec) in references {
             if profile.is_some_and(|key| key != reference.0) {
+                continue;
+            }
+            if !seen_refs.insert((reference.clone(), spec.clone())) {
                 continue;
             }
             let revision = self
@@ -206,7 +210,7 @@ impl Store {
     }
 
     pub(crate) async fn auth_execution_refs(&self, fleet: &str) -> StoreResult<Vec<(String, i64)>> {
-        let tx = self.begin().await?;
+        let tx = self.begin_read().await?;
         let mut refs: Vec<_> = self
             .auth_execution_dependencies_tx(&tx, fleet, None)
             .await?

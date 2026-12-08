@@ -77,7 +77,23 @@ impl Scope {
         Self::AccessTokenRevoke,
     ];
     pub fn parse(raw: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|s| s.as_str() == raw)
+        match raw {
+            "fleet.read" => Some(Self::FleetRead),
+            "logs.read" => Some(Self::LogsRead),
+            "fleet.write" => Some(Self::FleetWrite),
+            "fleet.retire" => Some(Self::FleetRetire),
+            "template.read" => Some(Self::TemplateRead),
+            "template.publish" => Some(Self::TemplatePublish),
+            "template.attest" => Some(Self::TemplateAttest),
+            "template.retire" => Some(Self::TemplateRetire),
+            "auth.read" => Some(Self::AuthRead),
+            "auth.write" => Some(Self::AuthWrite),
+            "auth.retire" => Some(Self::AuthRetire),
+            "access-token.read" => Some(Self::AccessTokenRead),
+            "access-token.write" => Some(Self::AccessTokenWrite),
+            "access-token.revoke" => Some(Self::AccessTokenRevoke),
+            _ => None,
+        }
     }
     pub fn delegable(self) -> bool {
         self != Self::AccessTokenWrite

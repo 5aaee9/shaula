@@ -32,7 +32,7 @@ impl FleetStore for SqliteControlPlane {
             .collect())
     }
     async fn fleet_count(&self) -> CoreResult<usize> {
-        Ok(self.store.fleet_list().await.map_err(core_err)?.len())
+        self.store.fleet_count().await.map_err(core_err)
     }
     async fn fleet_revision_latest(&self, key: &str) -> CoreResult<Option<FleetRevisionRow>> {
         let Some(row) = self

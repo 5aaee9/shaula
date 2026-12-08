@@ -20,7 +20,7 @@ use std::{
         Arc,
     },
 };
-use tokio::sync::Mutex;
+use tokio::sync::RwLock;
 
 use crate::entities::operation_logs::{
     operation_log_chunks as log_chunks, operation_log_invocations as log_invocations,
@@ -32,7 +32,7 @@ pub struct OperationLogArchive {
     store: Store,
     root: PathBuf,
     config: LogConfig,
-    writer: Arc<Mutex<()>>,
+    writer: Arc<RwLock<()>>,
     // Conservative reservations include failed/partial publications until restart.
     disk_usage: Arc<AtomicU64>,
 }
@@ -79,38 +79,36 @@ impl OperationLogArchive {
             store,
             root,
             config,
-            writer: Arc::new(Mutex::new(())),
+            writer: Arc::new(RwLock::new(())),
             disk_usage: Arc::new(AtomicU64::new(0)),
         };
         archive.recover().await?;
         Ok(archive)
     }
 
+    pub(super) fn decode_invocation(json: &str, retained: i64) -> CoreResult<Invocation> {
+        let mut record: Invocation = serde_json::from_str(json).map_err(|_| unavailable())?;
+        record.retained_bytes = u64::try_from(retained).map_err(|_| unavailable())?;
+        Ok(record)
+    }
+
     pub(super) async fn load(&self, id: &str) -> CoreResult<Invocation> {
         uuid::Uuid::parse_str(id).map_err(|_| invalid())?;
-        let json = log_invocations::Entity::find_by_id(id)
+        let (json, retained) = log_invocations::Entity::find_by_id(id)
             .select_only()
-            .column(log_invocations::Column::RecordJson)
-            .into_tuple::<String>()
+            .columns([
+                log_invocations::Column::RecordJson,
+                log_invocations::Column::RetainedBytes,
+            ])
+            .into_tuple::<(String, i64)>()
             .one(self.store.connection())
             .await
             .map_err(|_| unavailable())?
             .ok_or_else(missing)?;
-        let mut record: Invocation = serde_json::from_str(&json).map_err(|_| unavailable())?;
-        let total = log_chunks::Entity::find()
-            .select_only()
-            .expr(retained_bytes())
-            .filter(log_chunks::Column::InvocationId.eq(id))
-            .into_tuple::<i64>()
-            .one(self.store.connection())
-            .await
-            .map_err(|_| unavailable())?
-            .ok_or_else(unavailable)?;
-        record.retained_bytes = u64::try_from(total).map_err(|_| unavailable())?;
-        Ok(record)
+        Self::decode_invocation(&json, retained)
     }
 
-    pub(super) async fn save(&self, record: &Invocation) -> CoreResult<()> {
+    pub(super) async fn save_on<C: ConnectionTrait>(db: &C, record: &Invocation) -> CoreResult<()> {
         let json = serde_json::to_string(record).map_err(|_| unavailable())?;
         let retained = i64::try_from(record.retained_bytes).map_err(|_| invalid())?;
         log_invocations::Entity::update_many()
@@ -124,10 +122,14 @@ impl OperationLogArchive {
                 Expr::value(retained),
             )
             .filter(log_invocations::Column::Id.eq(record.id.as_str()))
-            .exec(self.store.connection())
+            .exec(db)
             .await
             .map_err(|_| unavailable())?;
         Ok(())
+    }
+
+    pub(super) async fn save(&self, record: &Invocation) -> CoreResult<()> {
+        Self::save_on(self.store.connection(), record).await
     }
 
     /// Called only while the daemon ownership lock is held and before new log writers.
@@ -175,7 +177,7 @@ impl OperationLogArchive {
     }
 
     pub async fn maintenance(&self) -> CoreResult<()> {
-        let _writer = self.writer.lock().await;
+        let _writer = self.writer.write().await;
         self.reap_orphans().await?;
         // A timed-out filesystem future can still have an in-flight blocking write.
         // Never release its reservation using a scan that raced that write.
@@ -197,24 +199,29 @@ impl OperationLogArchive {
 
     async fn prune_locked(&self, incoming: u64) -> CoreResult<()> {
         let cutoff = now().saturating_sub(i64::from(self.config.retention_days) * 86_400_000);
-        let rows = log_invocations::Entity::find()
+        let mut used = self.disk_usage.load(Ordering::Relaxed);
+        let over_quota = used.saturating_add(incoming) > self.config.quota_bytes;
+        let mut query = log_invocations::Entity::find()
             .select_only()
             .columns([
                 log_invocations::Column::Id,
                 log_invocations::Column::SealedAt,
             ])
             .filter(log_invocations::Column::SealedAt.is_not_null())
-            .filter(log_invocations::Column::RetainedBytes.gt(0))
+            .filter(log_invocations::Column::RetainedBytes.gt(0));
+        if !over_quota {
+            query = query.filter(log_invocations::Column::SealedAt.lte(cutoff));
+        }
+        let rows = query
             .order_by_asc(log_invocations::Column::SealedAt)
             .order_by_asc(log_invocations::Column::Id)
             .into_tuple::<(String, i64)>()
             .all(self.store.connection())
             .await
             .map_err(|_| unavailable())?;
-        let mut used = self.disk_usage.load(Ordering::Relaxed);
         for (id, sealed) in rows {
             if sealed > cutoff && used.saturating_add(incoming) <= self.config.quota_bytes {
-                continue;
+                break;
             }
             let mut record = self.load(&id).await?;
             let chunks = self.chunk_rows(&id).await?;

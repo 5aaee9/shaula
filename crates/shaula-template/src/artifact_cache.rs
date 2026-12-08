@@ -39,9 +39,9 @@ pub fn ensure_cached(root: &Path, bytes: &[u8], digest: &str) -> CoreResult<()> 
             }
         }
     }
-    // This verifies both the original archive hash and the expanded file tree;
+    // This verifies both the retained archive bytes and the expanded file tree;
     // existing local files never become authority merely because they exist.
-    crate::artifact_integrity::material_digest(&path, digest)
+    crate::artifact_integrity::material_digest_verified(&path, bytes, digest)
         .map(|_| ())
         .map_err(|_| unavailable())
 }

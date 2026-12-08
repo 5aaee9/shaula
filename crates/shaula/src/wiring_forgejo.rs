@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 impl SupervisorWiring {
     pub(super) async fn forgejo_supervisor_for(
-        &self,
+        &mut self,
         key: &str,
         revision: i64,
     ) -> CoreResult<Option<Arc<ForgejoPoolSupervisor>>> {
@@ -57,6 +57,19 @@ impl SupervisorWiring {
                 auth_revision = active;
             }
         }
+        let cache_key = super::PoolCacheKey {
+            fleet: key.to_owned(),
+            incarnation: head.incarnation.clone(),
+            desired_revision: head.desired_revision,
+            mutation_fence: head.mutation_fence,
+            deletion_marker: head.deletion_marker,
+            auth_profile: profile.clone(),
+            auth_revision,
+        };
+        if let Some(cached) = self.forgejo_cache.get(&cache_key) {
+            diagnostic.0 = None;
+            return Ok(Some(Arc::clone(cached)));
+        }
         let Some(forgejo) = crate::wiring_credential::build_forgejo_client(
             &self.store,
             &profile,
@@ -96,6 +109,9 @@ impl SupervisorWiring {
             )?
             .with_runner_max_lifetime(self.runner_max_lifetime),
         );
+        self.forgejo_cache.retain(|k, _| k.fleet != key);
+        self.forgejo_cache
+            .insert(cache_key, Arc::clone(&supervisor));
         diagnostic.0 = None;
         Ok(Some(supervisor))
     }

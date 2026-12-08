@@ -141,9 +141,13 @@ impl ShaulaInputEnvelope {
     /// Renders the protected tfvars JSON document whose sole top-level
     /// variable is `shaula`.
     pub fn to_tfvars(&self) -> CoreResult<String> {
+        #[derive(Serialize)]
+        struct Tfvars<'a> {
+            shaula: &'a ShaulaInputEnvelope,
+        }
         self.validate()?;
-        let doc = serde_json::json!({ "shaula": self });
-        serde_json::to_string(&doc).map_err(|e| CoreError::new(ReasonCode::Internal, e.to_string()))
+        serde_json::to_string(&Tfvars { shaula: self })
+            .map_err(|e| CoreError::new(ReasonCode::Internal, e.to_string()))
     }
 
     pub fn with_setup_info(mut self, descriptor: SetupInfoDescriptor) -> CoreResult<Self> {

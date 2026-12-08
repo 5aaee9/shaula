@@ -12,6 +12,7 @@ use subtle::ConstantTimeEq;
 pub(super) const SESSION: &str = "__Host-shaula-session";
 pub(super) const TRANSACTION: &str = "__Host-shaula-login";
 const LIMIT: usize = 4096;
+const EVICT_INTERVAL: Duration = Duration::from_secs(30);
 #[cfg(test)]
 #[path = "session_tests.rs"]
 mod tests;
@@ -44,6 +45,7 @@ pub(super) struct Session {
 pub(super) struct Sessions {
     transactions: HashMap<String, Transaction>,
     pub(super) sessions: HashMap<String, Session>,
+    last_evicted: Option<Instant>,
 }
 
 impl Sessions {
@@ -52,6 +54,16 @@ impl Sessions {
         self.transactions.retain(|_, t| t.expires > now);
         self.sessions
             .retain(|_, s| s.refresh.is_some() || (s.expires > now && s.idle > now));
+        self.last_evicted = Some(now);
+    }
+
+    pub(super) fn maybe_evict(&mut self, now: Instant) {
+        let due = self
+            .last_evicted
+            .is_none_or(|at| now.saturating_duration_since(at) >= EVICT_INTERVAL);
+        if due || self.sessions.len() >= LIMIT || self.transactions.len() >= LIMIT {
+            self.evict();
+        }
     }
 
     pub fn begin(&mut self, state: String, transaction: Transaction) -> Result<(), AuthError> {
@@ -145,11 +157,14 @@ impl Sessions {
 
     /// Retention permits CSRF validation and local logout, never stale content access.
     pub(super) fn retained(&mut self, id: &str) -> Result<Authenticated, AuthError> {
-        self.evict();
-        self.sessions
-            .get(id)
-            .map(|session| session.identity.clone())
-            .ok_or(AuthError::Unauthorized)
+        let now = Instant::now();
+        self.maybe_evict(now);
+        let session = self.sessions.get(id).ok_or(AuthError::Unauthorized)?;
+        if session.refresh.is_none() && (session.expires <= now || session.idle <= now) {
+            self.sessions.remove(id);
+            return Err(AuthError::Unauthorized);
+        }
+        Ok(session.identity.clone())
     }
 }
 

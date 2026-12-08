@@ -56,7 +56,7 @@ impl Store {
                 "artifact digest does not match archive".into(),
             ));
         }
-        archives::Entity::insert(archives::ActiveModel {
+        let result = archives::Entity::insert(archives::ActiveModel {
             digest: Set(digest.to_owned()),
             archive: Set(bytes.to_vec()),
             created_at: Set(now),
@@ -69,7 +69,9 @@ impl Store {
         .do_nothing()
         .exec(self.connection())
         .await?;
-        if self.artifact_archive_get(digest).await?.as_deref() != Some(bytes) {
+        if matches!(result, sea_orm::TryInsertResult::Conflicted)
+            && self.artifact_archive_get(digest).await?.as_deref() != Some(bytes)
+        {
             return Err(StoreError::Corrupt(
                 "stored artifact archive conflicts with digest".into(),
             ));

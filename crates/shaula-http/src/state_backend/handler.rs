@@ -47,27 +47,29 @@ pub(super) async fn handle(
 
 async fn dispatch(app: &App, generation: &str, request: Request) -> StateResult<Response> {
     let access = auth::access(request.headers(), generation)?;
+    let method = request.method().as_str();
+    let query = request.uri().query();
+    if method == "GET" {
+        if query.is_some() {
+            // Preserve auth-before-validation failure order on bad credentials.
+            app.backend.authenticate(&access).await?;
+            return Err(StateError::Invalid);
+        }
+        return match app.backend.read(&access).await? {
+            None => Ok(StatusCode::NOT_FOUND.into_response()),
+            Some(snapshot) => Ok(json_bytes(snapshot.document.bytes().to_vec())),
+        };
+    }
     // No Bytes/Json extractor may precede this call. In particular a bad
     // credential with an oversized or never-ending body must be rejected now.
     app.backend.authenticate(&access).await?;
-    let method = request.method().as_str();
-    let query = request.uri().query();
     match method {
-        "GET" => {
-            if query.is_some() {
-                return Err(StateError::Invalid);
-            }
-            match app.backend.read(&access).await? {
-                None => Ok(StatusCode::NOT_FOUND.into_response()),
-                Some(snapshot) => Ok(json_bytes(snapshot.document.bytes().to_vec())),
-            }
-        }
         "POST" => {
             let id = update_id(query)?;
             let body = to_bytes(request.into_body(), MAX_STATE_BYTES)
                 .await
                 .map_err(|_| StateError::TooLarge)?;
-            let document = StateDocument::parse(body.to_vec())?;
+            let document = StateDocument::parse(Vec::from(body))?;
             app.backend.write(&access, &id, document).await?;
             Ok(StatusCode::OK.into_response())
         }

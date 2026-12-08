@@ -51,17 +51,33 @@ impl Hub {
                     }
                 };
                 let Some(hub) = weak.upgrade() else { break };
-                if !hub.current(&observation) {
+                let mut batch = Vec::with_capacity(16);
+                if hub.current(&observation) {
+                    batch.push(observation);
+                }
+                while batch.len() < 64 {
+                    match receiver.try_recv() {
+                        Ok(next) => {
+                            if hub.current(&next) {
+                                batch.push(next);
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                if batch.is_empty() {
                     continue;
                 }
-                if super::writer::write(&db, &hub, &observation).await.is_err() {
-                    hub.write_failures.fetch_add(1, Ordering::Relaxed);
-                    TelemetryHandle::new().record(
-                        MetricOperation::DiagnosticWrite,
-                        MetricResult::Failed,
-                        1,
-                    );
-                    hub.invalidate(&observation.epoch);
+                if super::writer::write_batch(&db, &hub, &batch).await.is_err() {
+                    for observation in &batch {
+                        hub.write_failures.fetch_add(1, Ordering::Relaxed);
+                        TelemetryHandle::new().record(
+                            MetricOperation::DiagnosticWrite,
+                            MetricResult::Failed,
+                            1,
+                        );
+                        hub.invalidate(&observation.epoch);
+                    }
                 }
             }
         });

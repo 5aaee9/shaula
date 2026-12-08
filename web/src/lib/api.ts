@@ -71,7 +71,8 @@ export async function apiAllPages<K extends string, T>(
 ): Promise<Resource<Record<K, T[]>>> {
   const items: T[] = [];
   const seen = new Set<string>();
-  let url = path;
+  const sep = path.includes("?") ? "&" : "?";
+  let url = `${path}${sep}limit=200`;
   for (let page = 0; page < 1_000; page += 1) {
     const { data } = await api<Record<K, T[]> & { next_cursor?: string | null }>(url, options);
     if (!Array.isArray(data[field]))
@@ -82,7 +83,7 @@ export async function apiAllPages<K extends string, T>(
     if (seen.has(next))
       throw new ApiError(502, "InvalidResponse", "The server repeated a list cursor.");
     seen.add(next);
-    url = `${path}?cursor=${encodeURIComponent(next)}`;
+    url = `${path}${sep}limit=200&cursor=${encodeURIComponent(next)}`;
   }
   throw new ApiError(502, "InvalidResponse", "The list has too many pages.");
 }

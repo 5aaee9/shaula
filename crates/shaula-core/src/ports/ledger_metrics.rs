@@ -38,9 +38,23 @@ pub struct WorkerAdmissionLimits {
     pub create_limit: usize,
 }
 
+/// Batched per-fleet head + demand + latest spec for Prometheus scrapes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FleetMetricRow {
+    pub fleet_key: String,
+    pub phase: String,
+    pub desired_revision: i64,
+    pub observed_revision: i64,
+    pub assigned_demand: i64,
+    pub spec_json: Option<String>,
+}
+
 #[async_trait]
 pub trait LedgerMetricsPort: Send + Sync {
     async fn generation_counts(&self) -> CoreResult<Vec<GenerationCount>>;
     async fn job_counts(&self) -> CoreResult<Vec<JobCount>>;
     async fn worker_phase_counts(&self) -> CoreResult<Vec<WorkerPhaseCount>>;
+    async fn fleet_metrics(&self) -> CoreResult<Option<Vec<FleetMetricRow>>> {
+        Ok(None)
+    }
 }

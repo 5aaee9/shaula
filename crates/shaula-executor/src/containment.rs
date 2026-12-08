@@ -18,11 +18,17 @@ pub(crate) fn root(path: &Path) -> StateResult<PathBuf> {
 }
 
 pub(crate) fn boot() -> StateResult<String> {
+    static BOOT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    if let Some(cached) = BOOT.get() {
+        return Ok(cached.clone());
+    }
     let machine =
         std::fs::read_to_string("/etc/machine-id").map_err(|_| StateError::Unavailable)?;
     let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
         .map_err(|_| StateError::Unavailable)?;
-    Ok(format!("{}:{}", machine.trim(), boot.trim()))
+    let value = format!("{}:{}", machine.trim(), boot.trim());
+    let _ = BOOT.set(value.clone());
+    Ok(value)
 }
 
 pub(crate) fn started(pid: u32) -> StateResult<String> {

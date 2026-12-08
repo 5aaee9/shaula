@@ -102,19 +102,51 @@ pub(crate) async fn guard_valid(db: &impl ConnectionTrait, guard: &Guard) -> Sto
     Ok(true)
 }
 
-pub(super) async fn write(
+pub(super) async fn write_batch(
     db: &DatabaseConnection,
     hub: &Hub,
-    o: &DecisionObservation,
+    batch: &[DecisionObservation],
 ) -> StoreResult<()> {
     let tx = db.begin().await?;
     // Reserve SQLite's writer before reading guards; no authority can change
     // between this read and the optional projection commit.
     tx.execute_unprepared("UPDATE diagnostic_snapshots SET sequence=sequence WHERE 0")
         .await?;
-    if !hub.current(o) || !guard_valid(&tx, &o.guard).await? {
-        return Ok(());
+    let mut guard_cache: Vec<(Guard, bool)> = Vec::new();
+    let mut max_observed: Option<i64> = None;
+    let mut wrote = false;
+    for o in batch {
+        if !hub.current(o) {
+            continue;
+        }
+        let valid = if let Some((_, cached)) = guard_cache.iter().find(|(seen, _)| *seen == o.guard)
+        {
+            *cached
+        } else {
+            let valid = guard_valid(&tx, &o.guard).await?;
+            guard_cache.push((o.guard.clone(), valid));
+            valid
+        };
+        if !valid {
+            continue;
+        }
+        write_one(&tx, o).await?;
+        max_observed = Some(max_observed.map_or(o.observed_at, |m| m.max(o.observed_at)));
+        wrote = true;
     }
+    if let Some(observed_at) = max_observed {
+        snapshots::Entity::delete_many()
+            .filter(snapshots::Column::ObservedAt.lt(observed_at.saturating_sub(RETENTION_MS)))
+            .exec(&tx)
+            .await?;
+    }
+    if wrote {
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
+async fn write_one(tx: &impl ConnectionTrait, o: &DecisionObservation) -> StoreResult<()> {
     let key = subject_key(&o.guard);
     let lane = format!("{:?}", o.lane);
     let question = format!("{:?}", o.question.question);
@@ -123,7 +155,7 @@ pub(super) async fn write(
         .select_only()
         .column(snapshots::Column::Payload)
         .into_tuple::<String>()
-        .one(&tx)
+        .one(tx)
         .await?;
     if let Some(old) = old {
         if let Ok(previous) = serde_json::from_str::<DecisionObservation>(&old) {
@@ -198,15 +230,8 @@ pub(super) async fn write(
         ])
         .to_owned(),
     )
-    .exec_without_returning(&tx)
+    .exec_without_returning(tx)
     .await?;
-    // Only the disposable table is collected. Older live observations may also
-    // be evicted; all original domain retention remains unchanged.
-    snapshots::Entity::delete_many()
-        .filter(snapshots::Column::ObservedAt.lt(o.observed_at.saturating_sub(RETENTION_MS)))
-        .exec(&tx)
-        .await?;
-    tx.commit().await?;
     Ok(())
 }
 

@@ -95,13 +95,16 @@ impl FleetSupervisor {
                 return Ok(());
             }
         };
+        let online_runners: std::collections::HashMap<i64, &str> = runners
+            .iter()
+            .filter(|r| r.scale_set_id == scale_set_id && r.status.eq_ignore_ascii_case("online"))
+            .map(|r| (r.id, r.name.as_str()))
+            .collect();
         for (generation, mut diagnostic) in observed {
-            let online = runners.iter().any(|runner| {
-                runner.scale_set_id == scale_set_id
-                    && generation.github_runner_id == Some(runner.id)
-                    && generation.runner_name == runner.name
-                    && runner.status.eq_ignore_ascii_case("online")
-            });
+            let online = generation
+                .github_runner_id
+                .and_then(|id| online_runners.get(&id).copied())
+                .is_some_and(|name| name == generation.runner_name);
             // Busy follows the same rule: a lost JobCompleted must not pin a
             // Generation whose ephemeral runner has already deregistered.
             if matches!(

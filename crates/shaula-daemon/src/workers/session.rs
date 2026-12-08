@@ -15,11 +15,13 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::{oneshot, Mutex, Notify};
 use uuid::Uuid;
 
 pub(super) struct Session {
     pub access: ControlAccess,
+    pub verifier: Vec<u8>,
+    pub wake: Notify,
     pub workspace: PathBuf,
     pub artifact: PathBuf,
     pub digest: String,

@@ -126,9 +126,11 @@ function LogViewer({ invocation }: { invocation: Invocation }) {
   if (cursor) params.set("cursor", cursor);
   if (phase) params.set("phase", phase);
   if (stream) params.set("stream", stream);
+  const live = invocation.ended_at === null || invocation.capture_status === "capturing";
   const log = useHistory<LogPage>(
     `/invocations/${encodeURIComponent(invocation.id)}/logs?${params}`,
     true,
+    live,
   );
   const text = log.data?.entries.map((entry) => entry.text).join("") || "";
   async function copy() {

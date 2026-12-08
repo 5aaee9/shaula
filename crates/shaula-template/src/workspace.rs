@@ -33,7 +33,7 @@ pub struct StateSnapshot {
 /// would swallow legitimate template source like
 /// `terraform.tfstate_extra.tf`, which is ordinary executable `.tf`
 /// material.
-fn engine_generated(rel: &std::path::Path) -> bool {
+pub(crate) fn engine_generated(rel: &std::path::Path) -> bool {
     let mut components = rel.components();
     if components.any(|c| c.as_os_str() == ".terraform" || c.as_os_str() == "terraform.tfstate.d") {
         return true;

@@ -7,13 +7,47 @@ use shaula_core::{
 use uuid::Uuid;
 
 impl Workers {
+    /// Long-polls for a directive, shutdown, or completion receipt without
+    /// serializing or hashing read-only Poll messages.
+    async fn poll_session(&self, session: &Session) -> StateResult<ControlResponse> {
+        let notified = session.wake.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if let Some(directive) = self.next_directive(session).await? {
+            return Ok(ControlResponse::Desired(directive));
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(5), notified).await;
+        let directive = self
+            .next_directive(session)
+            .await?
+            .unwrap_or(Directive::Wait);
+        Ok(ControlResponse::Desired(directive))
+    }
+
+    async fn next_directive(&self, session: &Session) -> StateResult<Option<Directive>> {
+        if let Some(receipt) = self.journal.receipt(&session.access).await? {
+            return Ok(Some(Directive::Complete(receipt)));
+        }
+        if self.stopping.load(Ordering::Acquire) {
+            return Ok(Some(Directive::Quiesce));
+        }
+        let state = session.state.lock().await;
+        let desired = match &state.desired {
+            Some(Directive::Create(value)) => Some(Directive::Create(value.clone())),
+            Some(Directive::Destroy(value)) => Some(Directive::Destroy(value.clone())),
+            Some(Directive::Reconcile(value)) => Some(Directive::Reconcile(value.clone())),
+            _ => None,
+        };
+        Ok(desired)
+    }
+
     pub(super) async fn authenticated_session(
         &self,
         generation: Uuid,
         capability: &ControlCapability,
     ) -> StateResult<Arc<Session>> {
         let session = self.session(generation).await?;
-        if !capability.matches(&session.access.capability.verifier()) {
+        if !capability.matches(&session.verifier) {
             return Err(StateError::Unauthorized);
         }
         self.journal.authenticate(&session.access).await?;
@@ -67,6 +101,9 @@ impl WorkerControl for Workers {
         if request.claim != session.access.claim {
             return Err(StateError::Unauthorized);
         }
+        if matches!(request.message, ControlMessage::Poll) {
+            return self.poll_session(&session).await;
+        }
         let bytes = serde_json::to_vec(&request).map_err(|_| StateError::Invalid)?;
         if bytes.len() > MAX_CONTROL_BYTES {
             return Err(StateError::TooLarge);
@@ -78,22 +115,6 @@ impl WorkerControl for Workers {
                 return Err(StateError::Conflict);
             }
             return Ok(ControlResponse::Ack);
-        }
-        if matches!(request.message, ControlMessage::Poll) {
-            if let Some(receipt) = self.journal.receipt(&session.access).await? {
-                return Ok(ControlResponse::Desired(Directive::Complete(receipt)));
-            }
-            let desired = if self.stopping.load(Ordering::Acquire) {
-                Directive::Quiesce
-            } else {
-                match &state.desired {
-                    Some(Directive::Create(value)) => Directive::Create(value.clone()),
-                    Some(Directive::Destroy(value)) => Directive::Destroy(value.clone()),
-                    Some(Directive::Reconcile(value)) => Directive::Reconcile(value.clone()),
-                    _ => Directive::Wait,
-                }
-            };
-            return Ok(ControlResponse::Desired(desired));
         }
         // Control effects per attempt are bounded; read-only polls never grow
         // the replay table. Exhaustion preserves uncertainty instead of evicting

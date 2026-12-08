@@ -72,12 +72,15 @@ impl Store {
             .into_tuple::<String>()
             .all(&tx)
             .await?;
-        for id in candidates {
+        for chunk in candidates.chunks(500) {
             github_observations::Entity::delete_many()
-                .filter(github_observations::Column::JobRecordId.eq(id.as_str()))
+                .filter(github_observations::Column::JobRecordId.is_in(chunk.iter().cloned()))
                 .exec(&tx)
                 .await?;
-            github_jobs::Entity::delete_by_id(id).exec(&tx).await?;
+            github_jobs::Entity::delete_many()
+                .filter(github_jobs::Column::Id.is_in(chunk.iter().cloned()))
+                .exec(&tx)
+                .await?;
         }
         let referenced = probe(identity::Entity)
             .inner_join(
@@ -115,12 +118,15 @@ impl Store {
             .into_tuple::<String>()
             .all(&tx)
             .await?;
-        for id in forgejo {
+        for chunk in forgejo.chunks(500) {
             forgejo_observations::Entity::delete_many()
-                .filter(forgejo_observations::Column::JobRecordId.eq(id.as_str()))
+                .filter(forgejo_observations::Column::JobRecordId.is_in(chunk.iter().cloned()))
                 .exec(&tx)
                 .await?;
-            forgejo_jobs::Entity::delete_by_id(id).exec(&tx).await?;
+            forgejo_jobs::Entity::delete_many()
+                .filter(forgejo_jobs::Column::Id.is_in(chunk.iter().cloned()))
+                .exec(&tx)
+                .await?;
         }
         let idle_forgejo = forgejo_polls::Entity::find()
             .select_only()
@@ -167,17 +173,18 @@ impl Store {
             .into_tuple::<String>()
             .all(&tx)
             .await?;
-        for id in gitlab {
+        for chunk in gitlab.chunks(500) {
             // Links go last: their trigger rejects deletes while the job exists.
             gitlab_observations::Entity::delete_many()
-                .filter(gitlab_observations::Column::JobRecordId.eq(id.as_str()))
+                .filter(gitlab_observations::Column::JobRecordId.is_in(chunk.iter().cloned()))
                 .exec(&tx)
                 .await?;
-            gitlab_jobs::Entity::delete_by_id(id.as_str())
+            gitlab_jobs::Entity::delete_many()
+                .filter(gitlab_jobs::Column::Id.is_in(chunk.iter().cloned()))
                 .exec(&tx)
                 .await?;
             gitlab_links::Entity::delete_many()
-                .filter(gitlab_links::Column::JobRecordId.eq(id))
+                .filter(gitlab_links::Column::JobRecordId.is_in(chunk.iter().cloned()))
                 .exec(&tx)
                 .await?;
         }

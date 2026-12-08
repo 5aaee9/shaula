@@ -17,6 +17,64 @@ use shaula_core::{
 pub use shaula_core::worker::recovery::RecoveryRecord;
 
 impl SqliteStateBackend {
+    pub async fn recovery_record_for(
+        &self,
+        generation_id: &str,
+    ) -> StateResult<Option<RecoveryRecord>> {
+        let row = workers::Entity::find_by_id(generation_id)
+            .select_only()
+            .column(workers::Column::GenerationId)
+            .columns([states::Column::WorkerEpoch, states::Column::WorkerAttempt])
+            .columns([workers::Column::Phase, workers::Column::ProcessIdentity])
+            .column(generations::Column::WorkspacePath)
+            .column(states::Column::CreateStarted)
+            .expr(col(workers::Column::ProtectedInput).is_not_null())
+            .inner_join_on(
+                states::Entity,
+                same(states::Column::GenerationId, workers::Column::GenerationId),
+            )
+            .inner_join_on(
+                generations::Entity,
+                same(generations::Column::Id, workers::Column::GenerationId),
+            )
+            .filter(workers::Column::Phase.ne("completed"))
+            .filter(generations::Column::State.ne("Destroyed"))
+            .into_tuple::<(
+                String,
+                i64,
+                String,
+                String,
+                Option<String>,
+                String,
+                bool,
+                bool,
+            )>()
+            .one(self.store.connection())
+            .await
+            .map_err(unavailable)?;
+        Ok(row.map(
+            |(
+                generation_id,
+                worker_epoch,
+                worker_attempt,
+                phase,
+                process_identity,
+                workspace_path,
+                create_started,
+                has_input,
+            )| RecoveryRecord {
+                generation_id,
+                worker_epoch,
+                worker_attempt,
+                phase,
+                process_identity,
+                workspace_path,
+                create_started,
+                has_input,
+            },
+        ))
+    }
+
     pub async fn recovery_records(&self) -> StateResult<Vec<RecoveryRecord>> {
         let rows = workers::Entity::find()
             .select_only()

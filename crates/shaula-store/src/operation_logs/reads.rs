@@ -26,24 +26,25 @@ impl OperationLogReadPort for OperationLogArchive {
     }
     async fn list_invocations(&self, generation_id: &str) -> CoreResult<Vec<Invocation>> {
         uuid::Uuid::parse_str(generation_id).map_err(|_| invalid())?;
-        let _writer = self.writer.lock().await;
-        let ids = log_invocations::Entity::find()
+        let _reader = self.writer.read().await;
+        let rows = log_invocations::Entity::find()
             .select_only()
-            .column(log_invocations::Column::Id)
+            .columns([
+                log_invocations::Column::RecordJson,
+                log_invocations::Column::RetainedBytes,
+            ])
             .filter(log_invocations::Column::GenerationId.eq(generation_id))
             .order_by(started_at(), Order::Desc)
             .order_by_desc(log_invocations::Column::Ordinal)
             .order_by_desc(log_invocations::Column::Id)
             .limit(1000)
-            .into_tuple::<String>()
+            .into_tuple::<(String, i64)>()
             .all(self.store.connection())
             .await
             .map_err(|_| unavailable())?;
-        let mut result = Vec::with_capacity(ids.len());
-        for id in ids {
-            result.push(self.load(&id).await?);
-        }
-        Ok(result)
+        rows.iter()
+            .map(|(json, retained)| Self::decode_invocation(json, *retained))
+            .collect()
     }
 
     async fn read_page(&self, id: &str, query: LogQuery) -> CoreResult<LogPage> {
@@ -62,7 +63,7 @@ impl OperationLogReadPort for OperationLogArchive {
         if !(65536..=1024 * 1024).contains(&limit) {
             return Err(invalid());
         }
-        let _writer = self.writer.lock().await;
+        let _reader = self.writer.read().await;
         let record = self.load(id).await?;
         let mut after = -1;
         if let Some(raw) = &query.cursor {
@@ -101,24 +102,12 @@ impl OperationLogReadPort for OperationLogArchive {
             return Ok(page);
         }
         let mut used = 0;
-        let rows = self.chunk_rows(id).await?;
+        let rows = self
+            .chunk_rows_filtered(id, after, query.phase.as_deref(), query.stream.as_deref())
+            .await?;
         let mut more = false;
         for row in rows {
             let sequence = row.sequence;
-            if sequence <= after {
-                continue;
-            }
-            if query
-                .phase
-                .as_ref()
-                .is_some_and(|value| *value != row.phase)
-                || query
-                    .stream
-                    .as_ref()
-                    .is_some_and(|value| *value != row.stream)
-            {
-                continue;
-            }
             if used + usize::try_from(row.bytes).map_err(|_| unavailable())? > limit {
                 more = true;
                 break;
@@ -205,7 +194,7 @@ impl OperationLogReadPort for OperationLogArchive {
             projection.status = record.capture_status.clone();
             return Ok(projection);
         }
-        let _reader = self.writer.lock().await;
+        let _reader = self.writer.read().await;
         let record = self.load(&record.id).await?;
         if !supported_sanitization_policy(&record.policy_version) {
             projection.status = "withheld".into();

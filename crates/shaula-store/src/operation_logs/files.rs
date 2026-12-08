@@ -6,7 +6,6 @@ use shaula_core::error::CoreResult;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use tokio::io::AsyncWriteExt;
 
 pub(super) async fn private_directory(path: &Path) -> CoreResult<()> {
     match tokio::fs::symlink_metadata(path).await {
@@ -36,41 +35,46 @@ impl OperationLogArchive {
     }
 
     pub(super) async fn publish(&self, id: &str, sequence: u64, text: &str) -> CoreResult<String> {
-        let dir = self.directory(id).await?;
-        let name = format!("{sequence:020}.log");
-        let final_path = dir.join(&name);
-        if tokio::fs::symlink_metadata(&final_path).await.is_ok() {
+        let parsed = uuid::Uuid::parse_str(id).map_err(|_| invalid())?;
+        if parsed.to_string() != id {
             return Err(invalid());
         }
-        let temporary = dir.join(format!("{}.tmp", uuid::Uuid::new_v4()));
-        let mut options = tokio::fs::OpenOptions::new();
-        options.create_new(true).write(true);
-        #[cfg(unix)]
-        options.mode(0o600);
-        let mut file = options.open(&temporary).await.map_err(|_| unavailable())?;
-        file.write_all(text.as_bytes())
+        let dir = self.root.join(id);
+        let name = format!("{sequence:020}.log");
+        let text = text.to_owned();
+        let file_name = name.clone();
+        tokio::task::spawn_blocking(move || publish_sync(&dir, &file_name, text.as_bytes()))
             .await
-            .map_err(|_| unavailable())?;
-        file.sync_all().await.map_err(|_| unavailable())?;
-        drop(file);
-        tokio::fs::rename(temporary, &final_path)
-            .await
-            .map_err(|_| unavailable())?;
-        #[cfg(unix)]
-        {
-            tokio::fs::File::open(&dir)
-                .await
-                .map_err(|_| unavailable())?
-                .sync_all()
-                .await
-                .map_err(|_| unavailable())?;
-        }
+            .map_err(|_| unavailable())??;
         Ok(name)
     }
 
     pub(super) async fn chunk_rows(&self, id: &str) -> CoreResult<Vec<log_chunks::Model>> {
         log_chunks::Entity::find()
             .filter(log_chunks::Column::InvocationId.eq(id))
+            .order_by_asc(log_chunks::Column::Sequence)
+            .all(self.store.connection())
+            .await
+            .map_err(|_| unavailable())
+    }
+
+    pub(super) async fn chunk_rows_filtered(
+        &self,
+        id: &str,
+        after: i64,
+        phase: Option<&str>,
+        stream: Option<&str>,
+    ) -> CoreResult<Vec<log_chunks::Model>> {
+        let mut query = log_chunks::Entity::find()
+            .filter(log_chunks::Column::InvocationId.eq(id))
+            .filter(log_chunks::Column::Sequence.gt(after));
+        if let Some(phase) = phase {
+            query = query.filter(log_chunks::Column::Phase.eq(phase));
+        }
+        if let Some(stream) = stream {
+            query = query.filter(log_chunks::Column::Stream.eq(stream));
+        }
+        query
             .order_by_asc(log_chunks::Column::Sequence)
             .all(self.store.connection())
             .await
@@ -165,6 +169,50 @@ impl OperationLogArchive {
             .map_err(|_| unavailable())?;
         outcome
     }
+}
+
+fn publish_sync(dir: &Path, name: &str, bytes: &[u8]) -> CoreResult<()> {
+    use std::io::Write as _;
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if !meta.is_dir() || meta.file_type().is_symlink() => return Err(invalid()),
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let mut builder = std::fs::DirBuilder::new();
+            builder.recursive(false);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.create(dir).map_err(|_| unavailable())?;
+        }
+        Err(_) => return Err(unavailable()),
+    }
+    let final_path = dir.join(name);
+    if std::fs::symlink_metadata(&final_path).is_ok() {
+        return Err(invalid());
+    }
+    let temporary = dir.join(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temporary).map_err(|_| unavailable())?;
+    file.write_all(bytes).map_err(|_| unavailable())?;
+    file.sync_all().map_err(|_| unavailable())?;
+    drop(file);
+    std::fs::rename(temporary, &final_path).map_err(|_| unavailable())?;
+    #[cfg(unix)]
+    {
+        std::fs::File::open(dir)
+            .map_err(|_| unavailable())?
+            .sync_all()
+            .map_err(|_| unavailable())?;
+    }
+    Ok(())
 }
 
 fn scan_bytes(root: &Path) -> CoreResult<u64> {

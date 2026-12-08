@@ -18,6 +18,17 @@ use shaula_core::registry::{Actor, ControlPlaneStore, LifecycleStore, Scope};
 use shaula_daemon::effect_gate::FleetEffectGates;
 use shaula_daemon::supervisor::FleetSupervisor;
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct PoolCacheKey {
+    pub fleet: String,
+    pub incarnation: String,
+    pub desired_revision: i64,
+    pub mutation_fence: i64,
+    pub deletion_marker: bool,
+    pub auth_profile: String,
+    pub auth_revision: i64,
+}
+
 /// The daemon-side reconcile loop. Constructed by the composition root
 /// with THE shared effect-gate arc so apply admission and capacity
 /// reconciliation serialize on the same gates (R6-02).
@@ -37,6 +48,10 @@ pub struct SupervisorWiring {
     /// revision): a credential rotation, fleet replacement or phase
     /// change rebuilds the client.
     cache: HashMap<supervisor::SupervisorCacheKey, Arc<FleetSupervisor>>,
+    forgejo_cache:
+        HashMap<PoolCacheKey, Arc<shaula_daemon::forgejo_supervisor::ForgejoPoolSupervisor>>,
+    gitlab_cache:
+        HashMap<PoolCacheKey, Arc<shaula_daemon::gitlab_supervisor::GitlabPoolSupervisor>>,
     listeners: HashMap<String, Arc<shaula_daemon::listener::FleetListener>>,
     tasks: shaula_daemon::fleet_tasks::FleetTasks,
     auth_workers: shaula_daemon::auth_validation::AuthWorkerScheduler,
@@ -71,6 +86,8 @@ impl SupervisorWiring {
             operation_timeout,
             runner_max_lifetime: shaula_core::runner_lifetime::DEFAULT_MAX_LIFETIME,
             cache: HashMap::new(),
+            forgejo_cache: HashMap::new(),
+            gitlab_cache: HashMap::new(),
             listeners: HashMap::new(),
             tasks: shaula_daemon::fleet_tasks::FleetTasks::default(),
             auth_workers: Default::default(),
@@ -233,6 +250,10 @@ impl SupervisorWiring {
         // R10-01: evict supervisors for revisions that no longer exist —
         // the cache stays bounded by live fleet revisions only.
         self.cache.retain(|k, _| live_keys.contains(&k.fleet));
+        self.forgejo_cache
+            .retain(|k, _| live_keys.contains(&k.fleet));
+        self.gitlab_cache
+            .retain(|k, _| live_keys.contains(&k.fleet));
         self.listeners.retain(|key, _| live_keys.contains(key));
         Ok(())
     }

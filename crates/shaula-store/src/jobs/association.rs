@@ -21,6 +21,16 @@ pub(super) async fn refresh_runner_jobs<C: ConnectionTrait>(
     scope: &str,
     runner: i64,
 ) -> StoreResult<()> {
+    let empty = std::collections::BTreeSet::new();
+    refresh_runner_jobs_excluding(db, scope, runner, &empty).await
+}
+
+pub(super) async fn refresh_runner_jobs_excluding<C: ConnectionTrait>(
+    db: &C,
+    scope: &str,
+    runner: i64,
+    already_refreshed: &std::collections::BTreeSet<String>,
+) -> StoreResult<()> {
     let ids = observations::Entity::find()
         .select_only()
         .column(observations::Column::JobRecordId)
@@ -32,7 +42,9 @@ pub(super) async fn refresh_runner_jobs<C: ConnectionTrait>(
         .all(db)
         .await?;
     for id in ids {
-        refresh_job(db, &id).await?;
+        if !already_refreshed.contains(&id) {
+            refresh_job(db, &id).await?;
+        }
     }
     Ok(())
 }
@@ -73,20 +85,28 @@ pub(super) async fn refresh_job<C: ConnectionTrait>(db: &C, id: &str) -> StoreRe
         .await?
     {
         let mut observation: JobObservation = decode(&data_json)?;
+        let prev_gen = observation.generation_id.clone();
+        let prev_status = observation.association_status;
         associate(db, &scope, &mut observation).await?;
         if request_conflicts(db, &scope, observation.runner_request_id).await? {
             observation.generation_id = None;
             observation.association_status = AssociationStatus::Ambiguous;
         }
-        save_observation(db, &observation).await?;
+        if observation.generation_id != prev_gen || observation.association_status != prev_status {
+            save_observation(db, &observation).await?;
+        }
         observations.push(observation);
     }
     let projection = project_observations(&observations);
     if projection.association_status == AssociationStatus::Ambiguous {
         for observation in &mut observations {
-            observation.generation_id = None;
-            observation.association_status = AssociationStatus::Ambiguous;
-            save_observation(db, observation).await?;
+            if observation.generation_id.is_some()
+                || observation.association_status != AssociationStatus::Ambiguous
+            {
+                observation.generation_id = None;
+                observation.association_status = AssociationStatus::Ambiguous;
+                save_observation(db, observation).await?;
+            }
         }
     }
     summary.metadata = projection.metadata;

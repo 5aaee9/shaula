@@ -14,24 +14,29 @@ const MAX_RUNNING_JOBS: usize = 100;
 
 impl GitlabClient {
     /// Detailed registrations whose description starts with `prefix`. The
-    /// summary list lacks `maintenance_note`, so matches are read one by one.
+    /// summary list lacks `maintenance_note`, so matching runners are fetched
+    /// concurrently with bounded parallelism.
     pub async fn list_runners(&self, prefix: &str) -> Result<Vec<GitlabRunnerRef>, GitlabError> {
+        use futures::stream::{self, StreamExt, TryStreamExt};
         let scope_id = self.scope_id().await?;
-        let mut result = Vec::new();
-        for summary in self.list_summaries(scope_id).await? {
-            if !summary
-                .description
-                .as_deref()
-                .is_some_and(|description| description.starts_with(prefix))
-            {
-                continue;
-            }
-            // Deleted between the list and the detail read: proven absent.
-            if let Some(runner) = self.read_runner(scope_id, summary.id).await? {
-                result.push(runner);
-            }
-        }
-        Ok(result)
+        let matching_ids: Vec<u64> = self
+            .list_summaries(scope_id)
+            .await?
+            .into_iter()
+            .filter(|summary| {
+                summary
+                    .description
+                    .as_deref()
+                    .is_some_and(|description| description.starts_with(prefix))
+            })
+            .map(|summary| summary.id)
+            .collect();
+        let fetched: Vec<Option<GitlabRunnerRef>> = stream::iter(matching_ids)
+            .map(|id| async move { self.read_runner(scope_id, id).await })
+            .buffered(8)
+            .try_collect()
+            .await?;
+        Ok(fetched.into_iter().flatten().collect())
     }
 
     pub(crate) async fn runner_count_for_scope(&self, scope_id: u64) -> Result<u64, GitlabError> {

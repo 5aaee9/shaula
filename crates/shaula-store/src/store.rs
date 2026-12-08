@@ -45,7 +45,7 @@ impl Store {
         );
         let mut options = ConnectOptions::new(url);
         options
-            .max_connections(8)
+            .max_connections(16)
             .min_connections(1)
             .connect_timeout(Duration::from_secs(10))
             // State, lock metadata and capability verifiers must not appear
@@ -62,10 +62,12 @@ impl Store {
             // waiting cannot deadlock (spec 0010 §8.1).
             .map_sqlx_sqlite_opts(|options| {
                 options
+                    .busy_timeout(Duration::from_secs(60))
                     .pragma("journal_mode", "WAL")
                     .pragma("synchronous", "FULL")
+                    .pragma("cache_size", "-16384")
+                    .pragma("temp_store", "MEMORY")
                     .foreign_keys(true)
-                    .busy_timeout(Duration::from_secs(60))
             });
         let db = Database::connect(options).await?;
         let diagnostics = crate::diagnostics::Hub::start(db.clone());
@@ -136,6 +138,12 @@ impl Store {
                     .to_string(),
             )),
         }
+    }
+
+    /// Begins a read-only deferred WAL snapshot transaction without acquiring
+    /// SQLite's global writer lock. Use for multi-query consistent reads.
+    pub(crate) async fn begin_read(&self) -> StoreResult<sea_orm::DatabaseTransaction> {
+        Ok(self.db.begin().await?)
     }
 
     /// Begins a short transaction with its SQLite writer reserved before any

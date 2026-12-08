@@ -152,7 +152,6 @@ impl ScalesetClient {
             .map_err(|e| e.to_access_failure())?;
         url.query_pairs_mut()
             .append_pair("api-version", wire::API_VERSION);
-        self.ensure_route_proof_impl().await?;
         let response = self
             .http
             .post(url)

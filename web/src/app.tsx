@@ -29,9 +29,9 @@ import { JobsPage } from "@/pages/jobs";
 import { JobDetail } from "@/pages/job-detail";
 import { UnassignedRunners, RunnerDetail } from "@/pages/job-runners";
 
-export function App() {
-  const expired = useSyncExternalStore(subscribeAuthentication, authenticationExpired);
-  const session = useSession();
+const EMPTY_SCOPES: string[] = [];
+
+function HealthHeader({ enabled }: { enabled: boolean }) {
   const health = useQuery({
     queryKey: ["health"],
     queryFn: async ({ signal }) => {
@@ -40,14 +40,20 @@ export function App() {
       return (await response.json()) as { ready: boolean };
     },
     refetchInterval: 10_000,
-    enabled: !expired,
+    enabled,
   });
-  const scopes = session.data?.data.scopes || [];
   const healthProblem = health.error
     ? "Offline"
     : health.data && !health.data.ready
       ? "Not ready"
       : undefined;
+  return <SiteHeader problem={healthProblem} />;
+}
+
+export function App() {
+  const expired = useSyncExternalStore(subscribeAuthentication, authenticationExpired);
+  const session = useSession();
+  const scopes = session.data?.data.scopes || EMPTY_SCOPES;
   if (expired)
     return (
       <main className="flex min-h-svh flex-col items-center justify-center gap-4 p-6">
@@ -72,7 +78,7 @@ export function App() {
         onRefreshSession={() => void session.refetch()}
       />
       <SidebarInset className="min-w-0">
-        <SiteHeader problem={healthProblem} />
+        <HealthHeader enabled={!expired} />
         <div className="flex min-w-0 flex-1 flex-col">
           <div
             id="main-content"

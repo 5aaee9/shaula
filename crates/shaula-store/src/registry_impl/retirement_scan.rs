@@ -90,6 +90,11 @@ impl SqliteControlPlane {
         key: &str,
         now: i64,
     ) -> StoreResult<bool> {
+        // Lock-free pre-check: avoid taking SQLite's global write lock on every
+        // periodic scan tick while the retiring profile is still referenced.
+        if retirement_refs::in_use(self.store.connection(), key, E::TEMPLATE, now).await? {
+            return Ok(false);
+        }
         let tx = self.store.begin().await?;
         let head = E::find()
             .select_only()

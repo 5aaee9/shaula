@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 /// Upper bounds, in seconds, of IaC effect duration buckets.
@@ -55,6 +56,28 @@ struct Registry {
 }
 
 static REGISTRY: Mutex<Option<Registry>> = Mutex::new(None);
+
+const OP_NAMES: [&str; 8] = [
+    "http",
+    "registry",
+    "reconcile",
+    "runner",
+    "iac",
+    "exporter",
+    "diagnostic_drop",
+    "diagnostic_write",
+];
+const RES_NAMES: [&str; 3] = ["ok", "failed", "degraded"];
+
+static OP_COUNTERS: [AtomicU64; 24] = [const { AtomicU64::new(0) }; 24];
+
+/// Lock-free, allocation-free counter increment for `shaula_operations_total`.
+#[inline]
+pub(crate) fn count_operation(op_idx: usize, res_idx: usize, delta: u64) {
+    if let Some(slot) = OP_COUNTERS.get(op_idx * RES_NAMES.len() + res_idx) {
+        slot.fetch_add(delta, Ordering::Relaxed);
+    }
+}
 
 fn with_registry<T>(f: impl FnOnce(&mut Registry) -> T) -> T {
     let mut guard = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
@@ -126,12 +149,11 @@ impl Exposition {
 
     /// Adds one scrape-time sample (a gauge, or a counter owned elsewhere).
     pub fn sample(&mut self, family: &'static Family, labels: &[(&'static str, &str)], value: f64) {
-        let line = format!(
-            "{}{} {}",
-            family.name,
-            render_labels(&owned(labels)),
-            number(value)
-        );
+        let mut line = String::with_capacity(family.name.len() + labels.len() * 24 + 16);
+        line.push_str(family.name);
+        write_borrowed_labels(&mut line, labels);
+        line.push(' ');
+        write_number(&mut line, value);
         self.lines(family).push(line);
     }
 
@@ -145,10 +167,26 @@ impl Exposition {
 
     /// Renders the body, including the process-lifetime registry.
     pub fn finish(mut self) -> String {
+        for (op_idx, op_name) in OP_NAMES.iter().enumerate() {
+            for (res_idx, res_name) in RES_NAMES.iter().enumerate() {
+                let value = OP_COUNTERS[op_idx * RES_NAMES.len() + res_idx].load(Ordering::Relaxed);
+                if value > 0 {
+                    let mut line = String::with_capacity(64);
+                    let _ = write!(
+                        line,
+                        "shaula_operations_total{{operation=\"{op_name}\",result=\"{res_name}\"}} {value}"
+                    );
+                    self.lines(&crate::OPERATIONS).push(line);
+                }
+            }
+        }
         with_registry(|registry| {
             for ((name, labels), value) in &registry.counters {
                 let family = registry.families[name];
-                let line = format!("{name}{} {value}", render_labels(labels));
+                let mut line = String::with_capacity(name.len() + labels.len() * 24 + 16);
+                line.push_str(name);
+                write_labels(&mut line, labels);
+                let _ = write!(line, " {value}");
                 self.lines(family).push(line);
             }
             for ((name, labels), histogram) in &registry.histograms {
@@ -157,7 +195,7 @@ impl Exposition {
                 self.lines(family).extend(lines);
             }
         });
-        let mut body = String::new();
+        let mut body = String::with_capacity(self.families.len() * 128);
         for (name, (family, lines)) in &self.families {
             let _ = writeln!(body, "# HELP {name} {}", family.help);
             let _ = writeln!(body, "# TYPE {name} {}", family.kind.as_str());
@@ -171,51 +209,87 @@ impl Exposition {
 }
 
 fn histogram_lines(name: &str, labels: &Labels, histogram: &Histogram) -> Vec<String> {
-    let mut lines = Vec::new();
-    for (slot, bound) in DURATION_BUCKETS.iter().enumerate() {
-        let mut bucket = labels.clone();
-        bucket.push(("le", number(*bound)));
-        lines.push(format!(
-            "{name}_bucket{} {}",
-            render_labels(&bucket),
-            histogram.buckets[slot]
-        ));
+    let mut lines = Vec::with_capacity(DURATION_BUCKETS.len() + 3);
+    let mut base = String::new();
+    for (i, (k, v)) in labels.iter().enumerate() {
+        if i > 0 {
+            base.push(',');
+        }
+        let _ = write!(base, "{k}=\"{v}\"");
     }
-    let mut infinite = labels.clone();
-    infinite.push(("le", "+Inf".to_owned()));
+    let sep = if base.is_empty() { "" } else { "," };
+    for (slot, bound) in DURATION_BUCKETS.iter().enumerate() {
+        let mut line = String::with_capacity(name.len() + base.len() + 32);
+        let _ = write!(line, "{name}_bucket{{{base}{sep}le=\"");
+        write_number(&mut line, *bound);
+        let _ = write!(line, "\"}} {}", histogram.buckets[slot]);
+        lines.push(line);
+    }
     lines.push(format!(
-        "{name}_bucket{} {}",
-        render_labels(&infinite),
+        "{name}_bucket{{{base}{sep}le=\"+Inf\"}} {}",
         histogram.count
     ));
-    lines.push(format!(
-        "{name}_sum{} {}",
-        render_labels(labels),
-        number(histogram.sum)
-    ));
-    lines.push(format!(
-        "{name}_count{} {}",
-        render_labels(labels),
-        histogram.count
-    ));
+    let mut sum_line = String::with_capacity(name.len() + base.len() + 24);
+    let _ = write!(sum_line, "{name}_sum");
+    if !base.is_empty() {
+        let _ = write!(sum_line, "{{{base}}}");
+    }
+    sum_line.push(' ');
+    write_number(&mut sum_line, histogram.sum);
+    lines.push(sum_line);
+    let mut count_line = String::with_capacity(name.len() + base.len() + 24);
+    let _ = write!(count_line, "{name}_count");
+    if !base.is_empty() {
+        let _ = write!(count_line, "{{{base}}}");
+    }
+    let _ = write!(count_line, " {}", histogram.count);
+    lines.push(count_line);
     lines
 }
 
-fn render_labels(labels: &Labels) -> String {
+fn write_labels(out: &mut String, labels: &Labels) {
     if labels.is_empty() {
-        return String::new();
+        return;
     }
-    let rendered: Vec<String> = labels
-        .iter()
-        .map(|(name, value)| format!("{name}=\"{value}\""))
-        .collect();
-    format!("{{{}}}", rendered.join(","))
+    out.push('{');
+    for (i, (name, value)) in labels.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(name);
+        out.push_str("=\"");
+        out.push_str(value);
+        out.push('"');
+    }
+    out.push('}');
 }
 
-fn number(value: f64) -> String {
+fn write_borrowed_labels(out: &mut String, labels: &[(&'static str, &str)]) {
+    if labels.is_empty() {
+        return;
+    }
+    out.push('{');
+    for (i, (name, value)) in labels.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(name);
+        out.push_str("=\"");
+        let fixed = !value.is_empty()
+            && value.len() <= 64
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-'));
+        out.push_str(if fixed { value } else { "other" });
+        out.push('"');
+    }
+    out.push('}');
+}
+
+fn write_number(out: &mut String, value: f64) {
     if value.is_finite() && value.fract() == 0.0 && value.abs() < 1e15 {
-        format!("{value:.0}")
+        let _ = write!(out, "{value:.0}");
     } else {
-        format!("{value}")
+        let _ = write!(out, "{value}");
     }
 }

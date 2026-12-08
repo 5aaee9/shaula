@@ -105,19 +105,20 @@ async fn authenticate(
         return state.oidc.identity(&claims, true);
     }
     let session = session.ok_or(AuthError::Unauthorized)?;
+    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        return state.oidc.session_identity(&session).await;
+    }
     let identity = state.oidc.sessions.lock().await.retained(&session)?;
-    if !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
-        let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
-        let csrf = headers.get("x-csrf-token").and_then(|v| v.to_str().ok());
-        if headers.get_all(header::ORIGIN).iter().count() != 1
-            || headers.get_all("x-csrf-token").iter().count() != 1
-            || origin != Some(&state.oidc.config.origin)
-            || !csrf
-                .zip(identity.csrf.as_deref())
-                .is_some_and(|(a, b)| sessions::equal(a, b))
-        {
-            return Err(AuthError::Csrf);
-        }
+    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
+    let csrf = headers.get("x-csrf-token").and_then(|v| v.to_str().ok());
+    if headers.get_all(header::ORIGIN).iter().count() != 1
+        || headers.get_all("x-csrf-token").iter().count() != 1
+        || origin != Some(&state.oidc.config.origin)
+        || !csrf
+            .zip(identity.csrf.as_deref())
+            .is_some_and(|(a, b)| sessions::equal(a, b))
+    {
+        return Err(AuthError::Csrf);
     }
     if *method == Method::POST && uri.path() == "/api/auth/oidc/logout" {
         return Ok(identity);

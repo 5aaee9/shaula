@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use sea_orm::{sea_query::Expr, ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{sea_query::Expr, ColumnTrait, EntityTrait, QueryFilter, TransactionTrait};
 use shaula_core::state_backend::{
     LockId, LockInfo, StateAccess, StateBackend, StateDocument, StateError, StateResult,
     StateSnapshot,
@@ -16,7 +16,8 @@ impl StateBackend for SqliteStateBackend {
     }
 
     async fn read(&self, access: &StateAccess) -> StateResult<Option<StateSnapshot>> {
-        let tx = self.store.begin().await.map_err(unavailable)?;
+        // Read-only WAL snapshot: avoids taking SQLite's global writer lock.
+        let tx = self.store.connection().begin().await.map_err(unavailable)?;
         let row = Row::load(&tx, &access.generation_id.to_string()).await?;
         row.authorize(access)?;
         let snapshot = row.snapshot(&tx).await?;
