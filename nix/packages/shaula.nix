@@ -5,6 +5,7 @@
   nodejs,
   npmHooks,
   pkg-config,
+  sqlite,
   cargo-nextest,
   terraform,
   toolchain,
@@ -37,6 +38,9 @@ rustPlatform.buildRustPackage {
     hash = "sha256-/fkAcd9+NTYVskgVz/J1udS0K0C+EM+kHAJ9UrkY17w=";
   };
   npmRoot = "web";
+  buildInputs = [
+    sqlite
+  ];
   nativeBuildInputs = [
     pkg-config
     nodejs
