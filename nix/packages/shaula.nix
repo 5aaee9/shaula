@@ -5,7 +5,6 @@
   nodejs,
   npmHooks,
   pkg-config,
-  sqlite,
   cargo-nextest,
   terraform,
   toolchain,
@@ -24,6 +23,9 @@ rustPlatform.buildRustPackage {
 
   cargoLock.lockFile = ../../Cargo.lock;
   cargoBuildFlags = [ "--workspace" ];
+  # fenix's bundled rust-lld bypasses nixpkgs ld-wrapper RPATH injection, so
+  # keep Cargo's bundled C dependencies (libsqlite3-sys) statically linked.
+  dontCargoUseSystemLibs = true;
   # Standard-library panic locations must not retain the entire fenix toolchain.
   RUSTFLAGS = "--remap-path-prefix=${toolchain}=/rust-toolchain";
   disallowedReferences = [
@@ -38,9 +40,6 @@ rustPlatform.buildRustPackage {
     hash = "sha256-/fkAcd9+NTYVskgVz/J1udS0K0C+EM+kHAJ9UrkY17w=";
   };
   npmRoot = "web";
-  buildInputs = [
-    sqlite
-  ];
   nativeBuildInputs = [
     pkg-config
     nodejs
