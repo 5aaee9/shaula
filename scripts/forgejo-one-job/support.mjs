@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 
 const execute = promisify(execFile);
-export const serverImage = "codeberg.org/forgejo/forgejo:16.0.4";
+export const serverImage = "code.forgejo.org/forgejo/forgejo:16.0.4";
 export const runnerImage = "code.forgejo.org/forgejo/runner:13.1.0";
 
 export async function until(description, predicate, timeout = 90_000) {

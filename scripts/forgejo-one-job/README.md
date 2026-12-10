@@ -11,7 +11,7 @@ no existing Forgejo URL, account or registration is used. The only workflows
 are private, generated `:host` jobs containing `echo` and `sleep` (no DinD).
 
 ```sh
-podman pull codeberg.org/forgejo/forgejo:16.0.4
+podman pull code.forgejo.org/forgejo/forgejo:16.0.4
 podman pull code.forgejo.org/forgejo/runner:13.1.0
 node --test scripts/forgejo-one-job/fault.test.mjs
 CONTAINER_ENGINE=podman node scripts/forgejo-one-job/verify.mjs > results.json

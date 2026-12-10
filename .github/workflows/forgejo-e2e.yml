@@ -24,14 +24,17 @@ jobs:
             -e FORGEJO__server__ROOT_URL=http://127.0.0.1:3000/ \
             -e FORGEJO__security__INSTALL_LOCK=true \
             -e FORGEJO__service__DISABLE_REGISTRATION=true \
-            codeberg.org/forgejo/forgejo:16.0.4
+            code.forgejo.org/forgejo/forgejo:16.0.4@sha256:a3e33d03e771d3e58b27de5573c3a25dc4f670583a6724c1878a6d0bbecf3556
       - name: Register runner and run a Forgejo job
         env:
           FORGEJO_RUNNER_VERSION: 13.1.0
         run: bash scripts/forgejo-e2e.sh
       - name: Dump Forgejo logs on failure
         if: failure()
-        run: docker logs forgejo
+        run: |
+          if docker container inspect forgejo >/dev/null 2>&1; then
+            docker logs forgejo
+          fi
       - name: Stop Forgejo
         if: always()
         run: docker rm --force forgejo

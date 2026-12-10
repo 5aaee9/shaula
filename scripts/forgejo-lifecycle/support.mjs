@@ -6,7 +6,7 @@ import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 
 const execute = promisify(execFile);
-export const serverImage = "codeberg.org/forgejo/forgejo:16.0.4";
+export const serverImage = "code.forgejo.org/forgejo/forgejo:16.0.4@sha256:a3e33d03e771d3e58b27de5573c3a25dc4f670583a6724c1878a6d0bbecf3556";
 export const runnerImage = "code.forgejo.org/forgejo/runner:13.1.0@sha256:c4af85fd9f0dd03788676a534781a87c71aa2c6a37737143e017eb94d4312952";
 export async function command(binary, args, options = {}) {
   try {
