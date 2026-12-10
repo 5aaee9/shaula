@@ -208,6 +208,7 @@ pub(crate) fn auth_handoff_row(
     };
     Ok(AuthHandoffRow {
         fleet_key: h.fleet_key,
+        target_key: h.target_key,
         desired: (h.desired_profile_key, h.desired_revision),
         observed,
         state: h.state,

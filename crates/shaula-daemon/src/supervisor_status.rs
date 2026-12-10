@@ -6,14 +6,20 @@ use std::sync::Arc;
 impl FleetSupervisor {
     #[must_use]
     pub fn with_runtime_guard(mut self, guard: FleetRuntimeGuard) -> Self {
+        let mut diag_guard = shaula_core::diagnostics::Guard::fleet(&self.config.fleet_key, &guard);
+        diag_guard.target_key = Some(self.target_key());
         self.diagnostics = shaula_core::diagnostics::Observer::register(
             self.handoff.diagnostic_sink(),
-            shaula_core::diagnostics::Guard::fleet(&self.config.fleet_key, &guard),
+            diag_guard,
             shaula_core::diagnostics::Lane::Supervisor,
             shaula_core::diagnostics::QuestionId::ScaleUp,
         );
         self.runtime_guard = Some(guard);
         self
+    }
+
+    pub fn runtime_guard(&self) -> Option<&FleetRuntimeGuard> {
+        self.runtime_guard.as_ref()
     }
 
     #[must_use]
@@ -49,11 +55,13 @@ impl FleetSupervisor {
             Ok(_) => (FleetObservationPhase::Reconciling, None),
             Err(error) => (FleetObservationPhase::Degraded, Some(error.code)),
         };
+        let session_epoch = result
+            .as_ref()
+            .map_or(captured_epoch, |report| report.session_epoch);
         let observation = FleetObservation {
             guard: guard.clone(),
-            session_epoch: result
-                .as_ref()
-                .map_or(captured_epoch, |report| report.session_epoch),
+            session_epoch,
+            target_epochs: vec![(self.target_key(), session_epoch)],
             phase,
             reason,
         };

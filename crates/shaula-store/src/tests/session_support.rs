@@ -17,6 +17,7 @@ pub(super) async fn install(
     let install = request(store, fleet, id, scale_set_id, context).await?;
     store
         .scale_set_upsert(shaula_core::registry::ScaleSetRow {
+            target_key: String::new(),
             fleet_key: fleet.into(),
             scale_set_id: Some(scale_set_id),
             owned_scale_set_id: None,

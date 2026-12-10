@@ -13,6 +13,7 @@ use super::{Registration, RemovalGate, RunnerRegistrations};
 
 pub(crate) struct GithubRegistrations<'a> {
     pub fleet_key: &'a str,
+    pub target_key: &'a str,
     pub lifecycle: &'a dyn LifecycleStore,
     pub store: &'a dyn ControlPlaneStore,
     /// The Auth Revision Ref this driver was admitted with.
@@ -89,7 +90,7 @@ impl RunnerRegistrations for GithubRegistrations<'_> {
     ) -> CoreResult<Registration> {
         let Some(scale_set_id) = self
             .lifecycle
-            .scale_set_get(self.fleet_key)
+            .scale_set_target_get(self.fleet_key, self.target_key)
             .await?
             .and_then(|row| row.scale_set_id)
         else {

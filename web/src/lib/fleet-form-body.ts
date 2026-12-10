@@ -3,13 +3,16 @@ import type { ProfileChoices } from "./profile-choice";
 import { canChooseProfile } from "./profile-choice";
 import type { ForgejoTarget, GitlabTarget } from "./runner-backend";
 import { poolMembersProblem } from "./template-pool";
-import type {
-  FleetSpec,
-  ForgejoFleetSpec,
-  GitHubFleetSpec,
-  GitlabFleetSpec,
-  TemplatePoolMemberSpec,
-  TemplatePoolSpec,
+import {
+  githubTargetKey,
+  githubTargets,
+  type FleetSpec,
+  type ForgejoFleetSpec,
+  type GitHubFleetSpec,
+  type GitHubTarget,
+  type GitlabFleetSpec,
+  type TemplatePoolMemberSpec,
+  type TemplatePoolSpec,
 } from "./types";
 
 /** How a fleet routes new runners to templates (spec 0037 §4). */
@@ -55,6 +58,7 @@ function placementBody(
  * "capacity" lives in the collapsed advanced settings.
  */
 export function githubFleetProblem({
+  targets,
   placement,
   editor,
   authAllowed,
@@ -63,6 +67,7 @@ export function githubFleetProblem({
   capacity,
   members,
 }: {
+  targets: GitHubTarget[];
   placement: Placement;
   editor: Pick<FleetInputs, "canSubmit">;
   authAllowed: boolean;
@@ -70,7 +75,16 @@ export function githubFleetProblem({
   poolRef: string;
   capacity: { min_runners: number; max_runners: number };
   members: TemplatePoolMemberSpec[];
-}): { kind: "selection" | "capacity" | "pool"; message: string } | null {
+}): { kind: "selection" | "target" | "capacity" | "pool"; message: string } | null {
+  if (targets.length < 1 || targets.length > 32)
+    return { kind: "target", message: "Declare between 1 and 32 GitHub targets." };
+  const seen = new Set<string>();
+  for (const target of targets) {
+    const key = githubTargetKey(target);
+    if (seen.has(key))
+      return { kind: "target", message: "Each GitHub target in a fleet must be distinct." };
+    seen.add(key);
+  }
   if (placement === "single" && !editor.canSubmit)
     return {
       kind: "selection",
@@ -83,6 +97,11 @@ export function githubFleetProblem({
     };
   if (placement === "shared" && !poolRef.trim())
     return { kind: "selection", message: "Choose a template pool for this fleet." };
+  if (targets.length > 1 && capacity.min_runners > 0)
+    return {
+      kind: "capacity",
+      message: "Multi-target GitHub fleets scale on demand only (minimum runners must be 0).",
+    };
   if (capacity.min_runners > capacity.max_runners)
     return { kind: "capacity", message: "Minimum runners cannot exceed maximum runners." };
   const poolProblem = placement === "pool" ? poolMembersProblem(members) : null;
@@ -104,11 +123,18 @@ export function githubFleetBody({
   draft: { placement: Placement; pool: TemplatePoolSpec; poolRef: string };
   editor: Pick<FleetInputs, "reference" | "json">;
 }) {
-  // Omitted template sources stay absent rather than empty.
+  const targets = githubTargets(spec.github);
+  const { target: _single, targets: _multi, ...githubRest } = spec.github;
+  void _single;
+  void _multi;
+  // Omitted template sources stay absent rather than empty; single-target fleets
+  // serialize as `target` for wire compatibility, multi-target fleets as `targets`.
   const base = {
     ...spec,
+    capacity: targets.length > 1 ? { ...spec.capacity, min_runners: 0 } : spec.capacity,
     github: {
-      ...spec.github,
+      ...(targets.length === 1 ? { target: targets[0] } : { targets }),
+      ...githubRest,
       scale_set_name: editing ? spec.github.scale_set_name : spec.github.scale_set_name || fleetKey,
       labels: parseLabels(labels),
     },

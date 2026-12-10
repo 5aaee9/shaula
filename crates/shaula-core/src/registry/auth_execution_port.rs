@@ -38,6 +38,17 @@ pub trait AuthExecutionStore: Send + Sync {
         key: &str,
         revision: i64,
     ) -> CoreResult<Option<crate::auth_context::ResolvedAuthContext>>;
+    /// Target-scoped retained observed authority for multi-target fleets.
+    async fn auth_target_execution_context_get(
+        &self,
+        fleet_key: &str,
+        _target_key: &str,
+        key: &str,
+        revision: i64,
+    ) -> CoreResult<Option<crate::auth_context::ResolvedAuthContext>> {
+        self.auth_execution_context_get(fleet_key, key, revision)
+            .await
+    }
     /// The authority frozen at JIT admission; legacy rows use their original Fleet revision.
     async fn auth_generation_ref(&self, generation_id: &str) -> CoreResult<Option<(String, i64)>>;
 }

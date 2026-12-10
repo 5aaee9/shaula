@@ -189,6 +189,7 @@ impl ForgejoPoolSupervisor {
                 &FleetObservation {
                     guard: self.guard.clone(),
                     session_epoch: None,
+                    target_epochs: Vec::new(),
                     phase,
                     reason,
                 },

@@ -15,6 +15,7 @@ async fn fixture() -> Result<(tempfile::TempDir, Store, PlanProvenance), Box<dyn
     ).await?;
     store
         .generation_insert(GenerationRecord {
+            target_key: None,
             id: "generation".into(),
             fleet_key: "fleet".into(),
             runner_name: "runner".into(),

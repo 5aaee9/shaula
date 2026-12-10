@@ -35,22 +35,36 @@ pub(crate) async fn guard_valid(db: &impl ConnectionTrait, guard: &Guard) -> Sto
     {
         return Ok(false);
     }
+    let tk = guard.target_key.as_deref().unwrap_or("");
     if let Some(expected) = guard.session_epoch {
-        let epoch = fleet_sessions::Entity::find_by_id(guard.fleet_key.as_str())
-            .select_only()
-            .column(fleet_sessions::Column::Epoch)
-            .into_tuple::<i64>()
-            .one(db)
-            .await?;
-        if epoch != expected {
+        let mut session = crate::Store::session_row_on(db, guard.fleet_key.as_str(), tk).await?;
+        if session.is_none() && tk.is_empty() {
+            let rows = fleet_sessions::Entity::find()
+                .filter(fleet_sessions::Column::FleetKey.eq(guard.fleet_key.as_str()))
+                .limit(2)
+                .all(db)
+                .await?;
+            if rows.len() == 1 {
+                session = rows.into_iter().next();
+            }
+        }
+        if session.map(|s| s.epoch) != expected {
             return Ok(false);
         }
     }
     if let Some((key, revision)) = &guard.auth {
-        let Some(context) = fleet_auth_contexts::Entity::find_by_id(guard.fleet_key.as_str())
-            .one(db)
-            .await?
-        else {
+        let mut context = crate::Store::context_row_on(db, guard.fleet_key.as_str(), tk).await?;
+        if context.is_none() && tk.is_empty() {
+            let rows = fleet_auth_contexts::Entity::find()
+                .filter(fleet_auth_contexts::Column::FleetKey.eq(guard.fleet_key.as_str()))
+                .limit(2)
+                .all(db)
+                .await?;
+            if rows.len() == 1 {
+                context = rows.into_iter().next();
+            }
+        }
+        let Some(context) = context else {
             return Ok(false);
         };
         if context.observed_profile_key.as_ref() != Some(key)

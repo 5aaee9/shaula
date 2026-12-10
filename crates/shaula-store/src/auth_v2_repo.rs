@@ -5,12 +5,12 @@
 //! impossible: every gate and the head advance share the transaction.
 
 use sea_orm::ActiveValue::Set;
-use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter};
 
 use crate::entities::auth::{
     github_auth_profile_revisions, github_auth_profiles, github_auth_revision_bindings,
 };
-use crate::entities::fleet::{fleet_auth_handoffs, fleet_revisions, fleets};
+use crate::entities::fleet::{fleet_auth_handoffs, fleets};
 use crate::store::{Store, StoreError, StoreResult};
 use shaula_core::github::GitHubTarget;
 use shaula_core::registry::{AuthPromotion, AuthPromotionOutcome};
@@ -316,32 +316,8 @@ impl Store {
             .all(tx)
             .await?;
         for handoff in depending {
-            let fleet_key = handoff.fleet_key.clone();
-            self.handoff_retarget_desired(tx, &fleet_key, key, active_revision)
+            self.retarget_handoff_row_on_rotation_tx(tx, &handoff, key, active_revision, now)
                 .await?;
-            // The desired context must track the retargeted revision, or
-            // the v2 handoff would be missing its resolution intent.
-            let Some(latest) = fleet_revisions::Entity::find()
-                .filter(fleet_revisions::Column::FleetKey.eq(&fleet_key))
-                .order_by_desc(fleet_revisions::Column::Revision)
-                .one(tx)
-                .await?
-            else {
-                continue;
-            };
-            let is_forgejo = crate::spec_is_pool(&latest.spec_json);
-            if !is_forgejo {
-                self.fleet_auth_context_commit_tx(
-                    tx,
-                    &fleet_key,
-                    key,
-                    active_revision,
-                    &latest.spec_json,
-                    now,
-                )
-                .await?
-                .map_err(|reason| StoreError::PolicyDenied { reason })?;
-            }
         }
         Ok(())
     }

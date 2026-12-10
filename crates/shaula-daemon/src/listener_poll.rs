@@ -49,7 +49,12 @@ impl FleetListener {
                 return Ok(());
             }
         }
-        let Some(session) = self.deps.store.session_get(&self.config.fleet_key).await? else {
+        let Some(session) = self
+            .deps
+            .store
+            .session_target_get(&self.config.fleet_key, &self.target_key())
+            .await?
+        else {
             return Ok(());
         };
         if session.epoch != remembered.epoch {

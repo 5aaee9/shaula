@@ -1,6 +1,14 @@
 import { Link } from "react-router-dom";
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
-import type { FleetResource, FleetSpec, FleetStatus } from "@/lib/types";
+import {
+  githubTargetKey,
+  githubTargets,
+  targetName,
+  type FleetResource,
+  type FleetSpec,
+  type FleetStatus,
+  type GitHubFleetSpec,
+} from "@/lib/types";
 import { backendLabel, fleetTargetName } from "@/lib/runner-backend";
 import { KeyValue } from "@/components/status";
 import { AuthRouteDetails } from "@/components/auth-route-details";
@@ -15,13 +23,29 @@ export function FleetOverview({ fleet, status }: { fleet: FleetResource; status?
   const backend = backendLabel(spec.kind);
   const github = !spec.kind || spec.kind === "github";
   const provider = github ? "GitHub" : backend;
+  const ghTargets = github ? githubTargets((spec as GitHubFleetSpec).github) : [];
   const authContext = github ? status?.githubAuth?.context : undefined;
   return (
     <section className="details-section">
       <h2>Configuration</h2>
       <dl className="details-grid">
         <KeyValue label="Runner backend">{backend}</KeyValue>
-        <KeyValue label={`${provider} target`}>{fleetTargetName(spec)}</KeyValue>
+        {ghTargets.length > 1 ? (
+          <KeyValue label="GitHub targets">
+            <div className="flex flex-wrap gap-1">
+              {ghTargets.map((target) => (
+                <span
+                  key={githubTargetKey(target)}
+                  className="rounded border bg-muted/40 px-2 py-0.5 text-xs"
+                >
+                  {targetName(target)}
+                </span>
+              ))}
+            </div>
+          </KeyValue>
+        ) : (
+          <KeyValue label={`${provider} target`}>{fleetTargetName(spec)}</KeyValue>
+        )}
         <BackendFacts spec={spec} />
         <KeyValue label="Minimum runners">{spec.capacity.min_runners}</KeyValue>
         <KeyValue label="Maximum runners">{spec.capacity.max_runners}</KeyValue>

@@ -2,7 +2,7 @@
 use sea_orm::{
     sea_query::{Expr, OnConflict},
     ActiveValue::Set,
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect,
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use sha2::Digest;
 use shaula_core::auth_context::ResolvedAuthContext;
@@ -44,11 +44,14 @@ pub(super) async fn observed_scope<C: ConnectionTrait>(
     fleet: &str,
     context: &SessionEffectContext,
 ) -> StoreResult<Option<JobScope>> {
+    let target_key = context.auth_context.target.target_key();
     let found = fleet_sessions::Entity::find()
         .select_only()
         .column(fleet_sessions::Column::ScaleSetId)
         .filter(fleet_sessions::Column::FleetKey.eq(fleet))
+        .filter(fleet_sessions::Column::TargetKey.is_in([target_key.as_str(), ""]))
         .filter(fleet_sessions::Column::Epoch.eq(context.epoch))
+        .order_by_desc(fleet_sessions::Column::TargetKey)
         .into_tuple::<i64>()
         .one(db)
         .await?;
@@ -72,9 +75,10 @@ impl Store {
         db: &C,
         generation: &str,
         fleet: &str,
+        target_key: Option<&str>,
         revision: i64,
     ) -> StoreResult<()> {
-        let found = fleets::Entity::find()
+        let mut query = fleets::Entity::find()
             .select_only()
             .column(fleets::Column::Incarnation)
             .column(scale_set_state::Column::ScaleSetId)
@@ -92,12 +96,35 @@ impl Store {
             )
             .inner_join_on(
                 fleet_auth_contexts::Entity,
-                same(fleet_auth_contexts::Column::FleetKey, fleets::Column::Key),
+                same(fleet_auth_contexts::Column::FleetKey, fleets::Column::Key).and(
+                    same(
+                        fleet_auth_contexts::Column::TargetKey,
+                        scale_set_state::Column::TargetKey,
+                    )
+                    .or(Expr::col((
+                        fleet_auth_contexts::Entity,
+                        fleet_auth_contexts::Column::TargetKey,
+                    ))
+                    .eq(""))
+                    .or(Expr::col((
+                        scale_set_state::Entity,
+                        scale_set_state::Column::TargetKey,
+                    ))
+                    .eq("")),
+                ),
             )
             .filter(fleets::Column::Key.eq(fleet))
             .filter(fleet_revisions::Column::Revision.eq(revision))
             .filter(scale_set_state::Column::State.eq("Adopted"))
-            .filter(scale_set_state::Column::ScaleSetId.is_not_null())
+            .filter(scale_set_state::Column::ScaleSetId.is_not_null());
+        if let Some(tk) = target_key.filter(|s| !s.is_empty()) {
+            query = query
+                .filter(scale_set_state::Column::TargetKey.is_in([tk, ""]))
+                .filter(fleet_auth_contexts::Column::TargetKey.is_in([tk, ""]));
+        }
+        let found = query
+            .order_by_desc(scale_set_state::Column::TargetKey)
+            .order_by_desc(fleet_auth_contexts::Column::TargetKey)
             .into_tuple::<(String, i64, Option<String>)>()
             .one(db)
             .await?;

@@ -49,6 +49,7 @@ async fn fleet(db: &impl ConnectionTrait, key: &str) -> StoreResult<Option<View>
     let Some(row) = row else { return Ok(None) };
     let guard = Guard {
         fleet_key: key.into(),
+        target_key: None,
         incarnation: row.incarnation.clone(),
         revision: row.desired_revision,
         mutation_fence: row.mutation_fence,
@@ -227,6 +228,7 @@ async fn generation(db: &impl ConnectionTrait, key: &str) -> StoreResult<Option<
     let guard = match (incarnation, row.mutation_fence, row.desired_revision) {
         (Some(incarnation), Some(mutation_fence), Some(desired_revision)) => Some(Guard {
             fleet_key: row.fleet_key,
+            target_key: None,
             incarnation,
             revision: desired_revision,
             mutation_fence,

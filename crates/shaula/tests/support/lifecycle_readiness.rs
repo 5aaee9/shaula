@@ -2,6 +2,7 @@ use super::*;
 async fn seed_waiting_online(store: &impl LifecycleStore, digest: &str) {
     store
         .generation_insert(GenerationRecord {
+            target_key: None,
             id: "gen1".into(),
             fleet_key: "f1".into(),
             runner_name: "runner1".into(),

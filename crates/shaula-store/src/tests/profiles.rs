@@ -101,6 +101,7 @@ async fn generation_state_machine_enforced_at_persistence() {
     let store = store().await;
     store
         .generation_insert(shaula_core::registry::GenerationRecord {
+            target_key: None,
             id: "g1".into(),
             fleet_key: "f1".into(),
             runner_name: "runner-1".into(),

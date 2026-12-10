@@ -130,6 +130,7 @@ async fn handoff_advances_observed_tuple_without_remote_effects() {
     store.handoffs.lock().await.insert(
         "f1".into(),
         shaula_core::registry::AuthHandoffRow {
+            target_key: String::new(),
             fleet_key: "f1".into(),
             desired: ("prod-app".into(), 3),
             observed: Some(("prod-app".into(), 2)),
@@ -159,6 +160,7 @@ async fn handoff_advances_observed_tuple_without_remote_effects() {
         repository_owner_id: None,
     };
     *store.context.lock().await = Some(shaula_core::registry::FleetAuthContextRow {
+        target_key: String::new(),
         fleet_key: "f1".into(),
         desired: Some(("prod-app".into(), 3)),
         desired_context_json: Some(serde_json::to_string(&context).unwrap()),
@@ -289,6 +291,7 @@ async fn handoff_blocks_without_fallback() {
     store.handoffs.lock().await.insert(
         "f1".into(),
         shaula_core::registry::AuthHandoffRow {
+            target_key: String::new(),
             fleet_key: "f1".into(),
             desired: ("prod-app".into(), 3),
             observed: None,

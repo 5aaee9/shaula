@@ -42,7 +42,13 @@ impl FleetSupervisor {
         let pooled = uses_template_pool(&spec);
         let pin = resolve_pin(pooled, &snapshot)?;
         let names = GenerationNames::mint(&self.config.fleet_key, &self.config.work_root)?;
-        let record = names.record(&self.config.fleet_key, &snapshot, pin, now);
+        let record = names.record(
+            &self.config.fleet_key,
+            Some(self.target_key.clone()),
+            &snapshot,
+            pin,
+            now,
+        );
         let Some((record, parameters)) = self
             .admit_generation(record, &head, pooled, spec.template_inputs)
             .await?

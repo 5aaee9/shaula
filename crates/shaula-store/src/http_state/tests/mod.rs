@@ -89,6 +89,7 @@ impl Fixture {
 
 fn record(id: Uuid) -> GenerationRecord {
     GenerationRecord {
+        target_key: None,
         id: id.to_string(),
         fleet_key: "fleet".into(),
         runner_name: format!("runner-{id}"),

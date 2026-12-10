@@ -117,6 +117,7 @@ impl shaula_core::ports::TemplateRuntimePort for GatedRuntime {
 pub(super) async fn seed_idle(store: &impl LifecycleStore, digest: &str) {
     store
         .generation_insert(GenerationRecord {
+            target_key: None,
             id: "gen1".into(),
             fleet_key: "f1".into(),
             runner_name: "runner1".into(),

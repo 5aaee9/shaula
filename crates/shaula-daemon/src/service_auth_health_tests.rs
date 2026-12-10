@@ -43,6 +43,7 @@ fn route(fleet: &str, revision: i64, state: &str) -> (FleetAuthContextRow, Optio
     };
     (
         FleetAuthContextRow {
+            target_key: String::new(),
             fleet_key: fleet.into(),
             desired: Some(("app".into(), revision)),
             desired_context_json: Some(serde_json::to_string(&context).unwrap()),

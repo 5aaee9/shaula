@@ -114,6 +114,7 @@ impl GenerationNames {
         GenerationRecord {
             id: self.generation_id.clone(),
             fleet_key: fleet_key.to_owned(),
+            target_key: None,
             runner_name: self.runner_name.clone(),
             generation_name: self.generation_name.clone(),
             fleet_revision: pinned.fleet_revision,

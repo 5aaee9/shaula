@@ -69,6 +69,64 @@ pub fn create_count(
         .min((policy.max_runners - counters.resource_occupancy).max(0))
 }
 
+/// Per-target demand and active runner slice inside a shared-max Fleet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TargetCapacitySlice {
+    pub assigned_jobs: i64,
+    pub effective_capacity: i64,
+}
+
+/// Distributes runner creations across 1..N active targets under the Fleet's
+/// shared `max_runners` ceiling and fleet-wide occupancy.
+pub fn allocate_target_creates(
+    policy: &CapacityPolicy,
+    counters: &CapacityCounters,
+    slices: &[TargetCapacitySlice],
+) -> Vec<i64> {
+    if slices.is_empty() {
+        return Vec::new();
+    }
+    let fleet_headroom =
+        (policy.max_runners - counters.resource_occupancy.max(counters.effective_capacity)).max(0);
+    if slices.len() == 1 {
+        let desired = target(
+            policy,
+            &AssignedDemand {
+                total_assigned_jobs: slices[0].assigned_jobs.max(0),
+            },
+        );
+        let deficit = (desired - slices[0].effective_capacity.max(0)).max(0);
+        return vec![deficit.min(fleet_headroom)];
+    }
+    let mut budget = fleet_headroom;
+    let mut allocated = vec![0_i64; slices.len()];
+    while budget > 0 {
+        let next = slices
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, slice)| {
+                let current = slice
+                    .effective_capacity
+                    .max(0)
+                    .saturating_add(allocated[idx]);
+                let deficit = slice.assigned_jobs.max(0).saturating_sub(current);
+                (deficit > 0).then_some((idx, current, deficit))
+            })
+            .min_by(|(idx_a, cur_a, def_a), (idx_b, cur_b, def_b)| {
+                cur_a
+                    .cmp(cur_b)
+                    .then_with(|| def_b.cmp(def_a))
+                    .then_with(|| idx_a.cmp(idx_b))
+            });
+        let Some((idx, _, _)) = next else {
+            break;
+        };
+        allocated[idx] += 1;
+        budget -= 1;
+    }
+    allocated
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

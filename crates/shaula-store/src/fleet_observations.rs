@@ -24,9 +24,6 @@ impl Store {
             .one(&tx)
             .await?
             .ok_or_else(|| StoreError::Corrupt("fleet observation head missing".into()))?;
-        // The runtime-guard CAS is shared by both branches: incarnation,
-        // desired revision and mutation fence must match the captured
-        // head, and a tombstoned fleet accepts no further observations.
         let guard_ok = head.incarnation == observation.guard.incarnation
             && head.desired_revision == observation.guard.desired_revision
             && head.mutation_fence == observation.guard.mutation_fence
@@ -35,12 +32,6 @@ impl Store {
             return Ok(false);
         }
         if head.deletion_marker {
-            // The observation is only meaningful when the deletion marker
-            // came from a real DELETE: the decommission commit advances
-            // the desired head AND records a Decommission change for that
-            // revision in one transaction. A marker set without the change
-            // (corrupt/partial state, or a stale pre-DELETE observation)
-            // must not land runtime progress on the head.
             let decommission_change = fleet_changes::Entity::find()
                 .filter(fleet_changes::Column::FleetKey.eq(key))
                 .filter(fleet_changes::Column::Revision.eq(observation.guard.desired_revision))
@@ -55,36 +46,19 @@ impl Store {
             tx.commit().await?;
             return Ok(true);
         }
-        let session = fleet_sessions::Entity::find_by_id(key).one(&tx).await?;
-        let active_epoch = session
-            .as_ref()
-            .filter(|s| session_active(s))
-            .map(|s| s.epoch);
-        if active_epoch != observation.session_epoch {
-            return Ok(false);
-        }
-        let forgejo = fleet_revisions::Entity::find()
+        let rev_row = fleet_revisions::Entity::find()
             .filter(fleet_revisions::Column::FleetKey.eq(key))
             .filter(fleet_revisions::Column::Revision.eq(observation.guard.desired_revision))
             .one(&tx)
-            .await?
+            .await?;
+        let forgejo = rev_row
+            .as_ref()
             .is_some_and(|row| crate::spec_is_pool(&row.spec_json));
-        if forgejo && active_epoch.is_some() {
+        if !self
+            .verify_observation_sessions(&tx, key, observation, rev_row.as_ref(), forgejo)
+            .await?
+        {
             return Ok(false);
-        }
-        if observation.phase == FleetObservationPhase::Ready && !forgejo {
-            let Some(epoch) = active_epoch else {
-                return Ok(false);
-            };
-            let Some(context) = self.session_auth_context_tx(&tx, key).await? else {
-                return Ok(false);
-            };
-            if !self
-                .session_guard_tx(&tx, key, &observation.guard, &context, epoch)
-                .await?
-            {
-                return Ok(false);
-            }
         }
         let mut updated: fleets::ActiveModel = head.into();
         updated.observed_revision = Set(observation.guard.desired_revision);
@@ -116,13 +90,109 @@ impl Store {
         Ok(true)
     }
 
-    /// Decommissioning observations (spec 0002 §8): the fleet keeps its
-    /// `Decommissioning` phase — a late observation must never rewrite it
-    /// to a normal running phase. The runtime's progress lands on the
-    /// Change and the observed head each tick; a `Ready` observation from
-    /// the cleanup reconcile (every owned Generation terminal) writes the
-    /// durable tombstone, `Decommissioned` phase and the Change's
-    /// `Succeeded` state in this one transaction.
+    async fn verify_observation_sessions(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        key: &str,
+        observation: &FleetObservation,
+        rev_row: Option<&fleet_revisions::Model>,
+        forgejo: bool,
+    ) -> StoreResult<bool> {
+        let sessions = fleet_sessions::Entity::find()
+            .filter(fleet_sessions::Column::FleetKey.eq(key))
+            .all(tx)
+            .await?;
+        if !observation.target_epochs.is_empty() {
+            if forgejo {
+                let any_active = sessions.iter().any(session_active)
+                    || observation.target_epochs.iter().any(|(_, ep)| ep.is_some());
+                return Ok(!any_active);
+            }
+            for (tk, expected_epoch) in &observation.target_epochs {
+                let row = Self::session_row_on(tx, key, tk).await?;
+                let active = row.as_ref().filter(|s| session_active(s)).map(|s| s.epoch);
+                if active != *expected_epoch {
+                    return Ok(false);
+                }
+            }
+            if observation.phase == FleetObservationPhase::Ready {
+                let Some(rev) = rev_row else {
+                    return Ok(false);
+                };
+                let desired_targets = crate::github_targets_from_spec_json(&rev.spec_json)?;
+                for s in sessions.iter().filter(|s| session_active(s)) {
+                    let matches_desired = if s.target_key.is_empty() && desired_targets.len() == 1 {
+                        true
+                    } else {
+                        desired_targets
+                            .iter()
+                            .any(|t| t.target_key() == s.target_key)
+                    };
+                    if !matches_desired {
+                        return Ok(false);
+                    }
+                }
+                for target in &desired_targets {
+                    let tk = target.target_key();
+                    let Some(row) = Self::session_row_on(tx, key, &tk).await? else {
+                        return Ok(false);
+                    };
+                    if !session_active(&row) {
+                        return Ok(false);
+                    }
+                    let Some(context) = self.session_target_auth_context_tx(tx, key, &tk).await?
+                    else {
+                        return Ok(false);
+                    };
+                    if !context.target.same_target(target)
+                        || !self
+                            .session_guard_tx(tx, key, &observation.guard, &context, row.epoch)
+                            .await?
+                    {
+                        return Ok(false);
+                    }
+                }
+            }
+            return Ok(true);
+        }
+
+        let active_rows: Vec<_> = sessions.iter().filter(|s| session_active(s)).collect();
+        if active_rows.len() > 1 {
+            return Ok(false);
+        }
+        let active_row = active_rows.first().copied();
+        let active_epoch = active_row.map(|s| s.epoch);
+        if active_epoch != observation.session_epoch {
+            return Ok(false);
+        }
+        if forgejo && active_epoch.is_some() {
+            return Ok(false);
+        }
+        if observation.phase == FleetObservationPhase::Ready && !forgejo {
+            if let Some(rev) = rev_row {
+                if crate::github_targets_from_spec_json(&rev.spec_json)?.len() > 1 {
+                    return Ok(false);
+                }
+            }
+            let Some(row) = active_row else {
+                return Ok(false);
+            };
+            let Some(context) = self
+                .session_target_auth_context_tx(tx, key, &row.target_key)
+                .await?
+            else {
+                return Ok(false);
+            };
+            if !self
+                .session_guard_tx(tx, key, &observation.guard, &context, row.epoch)
+                .await?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     async fn fleet_set_observed_decommissioning(
         &self,
         tx: &sea_orm::DatabaseTransaction,

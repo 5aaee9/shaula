@@ -29,6 +29,8 @@ pub struct Guard {
     pub attempt_id: Option<String>,
     #[serde(default)]
     pub generation_pins: Option<GenerationPins>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_key: Option<String>,
 }
 
 impl Guard {
@@ -45,11 +47,19 @@ impl Guard {
             generation_revision: None,
             attempt_id: None,
             generation_pins: None,
+            target_key: None,
         }
+    }
+    pub fn with_target(mut self, target_key: impl Into<String>) -> Self {
+        self.target_key = Some(target_key.into());
+        self
     }
     pub fn bind_generation(&mut self, generation: &crate::registry::GenerationRecord) {
         self.generation_id = Some(generation.id.clone());
         self.generation_revision = Some(generation.fleet_revision);
+        if self.target_key.is_none() {
+            self.target_key.clone_from(&generation.target_key);
+        }
         self.generation_pins = Some(GenerationPins {
             profile: generation.template_profile_key.clone(),
             revision: generation.template_revision,

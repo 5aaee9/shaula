@@ -102,6 +102,7 @@ impl GenerationNames {
     pub(super) fn record(
         &self,
         fleet_key: &str,
+        target_key: Option<String>,
         snapshot: &FleetRevisionRow,
         pin: TemplatePin,
         now: i64,
@@ -109,6 +110,7 @@ impl GenerationNames {
         GenerationRecord {
             id: self.generation_id.clone(),
             fleet_key: fleet_key.to_owned(),
+            target_key,
             runner_name: self.runner_name.clone(),
             generation_name: self.generation_name.clone(),
             fleet_revision: snapshot.revision,
@@ -217,7 +219,10 @@ impl FleetSupervisor {
     /// read and validated before JITStarting (spec 0001 §10.2). An
     /// unbound fleet cannot mint JIT for a generation.
     pub(super) async fn bound_scale_set_id(&self) -> CoreResult<i64> {
-        let ownership = self.store.scale_set_get(&self.config.fleet_key).await?;
+        let ownership = self
+            .store
+            .scale_set_target_get(&self.config.fleet_key, &self.target_key)
+            .await?;
         ownership
             .as_ref()
             .and_then(|s| s.scale_set_id)

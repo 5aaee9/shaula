@@ -34,6 +34,7 @@ async fn apply_start_fence_distinguishes_create_from_destroy() {
     tx.commit().await.unwrap();
     store
         .generation_insert(GenerationRecord {
+            target_key: None,
             id: "gen-1".into(),
             fleet_key: "fence-fleet".into(),
             runner_name: "runner-1".into(),
@@ -141,6 +142,7 @@ async fn generation_state_identity_roundtrip_and_destroy_marker() {
 
     store
         .generation_insert(GenerationRecord {
+            target_key: None,
             id: "gen-id-1".into(),
             fleet_key: "f".into(),
             runner_name: "r".into(),

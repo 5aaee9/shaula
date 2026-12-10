@@ -53,6 +53,7 @@ async fn backend_fixture() -> TestResult<(Arc<SqliteStateBackend>, StateAccess, 
     let (_, capability) = backend
         .insert_generation(
             GenerationRecord {
+                target_key: None,
                 id: id.to_string(),
                 fleet_key: "linux-x64".into(),
                 runner_name: format!("runner-{id}"),

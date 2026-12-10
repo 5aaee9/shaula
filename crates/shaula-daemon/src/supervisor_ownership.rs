@@ -12,7 +12,10 @@ impl FleetSupervisor {
     /// Re-verifies the exact persisted binding on every tick. Identity drift
     /// never silently rebinds a fleet with live resources (R9-05/R10-03).
     async fn verify_adopted(&self, bound_id: i64, now: i64) -> CoreResult<OwnershipOutcome> {
-        let row = self.store.scale_set_get(&self.config.fleet_key).await?;
+        let row = self
+            .store
+            .scale_set_target_get(&self.config.fleet_key, &self.target_key)
+            .await?;
         let attempt = row.as_ref().and_then(|r| r.attempt_id.clone());
         if row
             .as_ref()
@@ -71,11 +74,13 @@ impl FleetSupervisor {
         attempt: Option<String>,
         now: i64,
     ) -> CoreResult<OwnershipOutcome> {
-        let (_, occupancy) = self
-            .handoff
-            .capacity_counters(&self.config.fleet_key)
-            .await?;
-        let (state, reason) = if occupancy > 0 {
+        let has_owned_occupancy = self
+            .store
+            .generations_for_fleet(&self.config.fleet_key)
+            .await?
+            .iter()
+            .any(|g| g.state.counts_occupancy() && self.owns_generation(g));
+        let (state, reason) = if has_owned_occupancy {
             (
                 "ScaleSetMissingWithResources",
                 ReasonCode::ScaleSetMissingWithResources,
@@ -139,7 +144,10 @@ impl FleetSupervisor {
         if let Err(failure) = proof {
             return Ok(OwnershipOutcome::access_failure(&failure));
         }
-        let existing = self.store.scale_set_get(&self.config.fleet_key).await?;
+        let existing = self
+            .store
+            .scale_set_target_get(&self.config.fleet_key, &self.target_key)
+            .await?;
         if let Some(row) = &existing {
             if matches!(
                 row.state.as_str(),
@@ -163,7 +171,7 @@ impl FleetSupervisor {
             if row.state == "AccessBlocked" {
                 let handoff_ok = self
                     .handoff
-                    .handoff_get(&self.config.fleet_key)
+                    .handoff_target_get(&self.config.fleet_key, &self.target_key)
                     .await?
                     .is_some_and(|h| h.observed == Some(h.desired));
                 if !handoff_ok {
@@ -289,6 +297,7 @@ impl FleetSupervisor {
             runner.scale_set_id != scale_set_id
                 || !generations.iter().any(|generation| {
                     !generation.state.is_terminal()
+                        && self.owns_generation(generation)
                         && generation.github_runner_id == Some(runner.id)
                         && generation.runner_name == runner.name
                 })

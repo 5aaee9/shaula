@@ -34,6 +34,7 @@ pub fn finalize_req(id: &str, reason: &str) -> TestResult<Request<Body>> {
 
 pub fn gen_record(id: &str, digest: &str, now: i64) -> GenerationRecord {
     GenerationRecord {
+        target_key: None,
         id: id.into(),
         fleet_key: "f1".into(),
         runner_name: format!("runner-{id}"),

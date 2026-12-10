@@ -25,7 +25,10 @@ impl FleetSupervisor {
         if !listener.authorize_runtime().await? {
             return Ok(OwnershipOutcome::Blocked(ReasonCode::OwnershipProofFailed));
         }
-        let owned = self.store.scale_set_get(&self.config.fleet_key).await?;
+        let owned = self
+            .store
+            .scale_set_target_get(&self.config.fleet_key, &self.target_key)
+            .await?;
         if !owned.is_some_and(|row| {
             row.scale_set_id == Some(bound_id)
                 && row.owned_scale_set_id == Some(bound_id)

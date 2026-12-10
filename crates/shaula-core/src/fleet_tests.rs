@@ -4,7 +4,7 @@ fn base_spec() -> FleetSpec {
     FleetSpec {
         kind: FleetProviderKind::Github,
         github: FleetGithubSection {
-            target: GitHubTarget::organization("example-org").unwrap(),
+            targets: vec![GitHubTarget::organization("example-org").unwrap()],
             auth_profile_ref: "production-app".into(),
             scale_set_name: "shaula-linux-x64".into(),
             runner_group: "Default".into(),

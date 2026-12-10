@@ -60,6 +60,28 @@ pub fn validate_fleet_spec(spec: &FleetSpec) -> CoreResult<()> {
                     "github fleets must not declare a forgejo or gitlab section",
                 ));
             }
+            const MAX_GITHUB_TARGETS: usize = 32;
+            if spec.github.targets.is_empty() || spec.github.targets.len() > MAX_GITHUB_TARGETS {
+                return Err(CoreError::new(
+                    ReasonCode::SpecInvalid,
+                    "github fleets must declare 1..=32 targets",
+                ));
+            }
+            let mut seen_targets = std::collections::BTreeSet::new();
+            for target in &spec.github.targets {
+                if !seen_targets.insert(target.target_key()) {
+                    return Err(CoreError::new(
+                        ReasonCode::SpecInvalid,
+                        "github targets must be distinct",
+                    ));
+                }
+            }
+            if spec.github.targets.len() > 1 && spec.capacity.min_runners > 0 {
+                return Err(CoreError::new(
+                    ReasonCode::SpecInvalid,
+                    "multi-target github fleets require capacity.min_runners to be 0",
+                ));
+            }
             if spec.github.scale_set_name.trim().is_empty()
                 || spec.github.scale_set_name.len() > 100
             {

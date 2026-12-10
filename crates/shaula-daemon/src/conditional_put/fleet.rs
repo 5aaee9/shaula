@@ -42,7 +42,12 @@ impl Fleet {
         let spec = &self.spec;
         let identity_changed = match (previous_spec.kind, spec.kind) {
             (FleetProviderKind::Github, FleetProviderKind::Github) => {
-                previous_spec.github.target != spec.github.target
+                let case_only_target_rewrite = spec.github.targets.iter().any(|next_target| {
+                    previous_spec.github.targets.iter().any(|prev_target| {
+                        prev_target.same_target(next_target) && prev_target != next_target
+                    })
+                });
+                case_only_target_rewrite
                     || previous_spec.github.scale_set_name != spec.github.scale_set_name
                     || previous_spec.github.runner_group != spec.github.runner_group
             }

@@ -93,6 +93,8 @@ pub mod fleet_auth_contexts {
     pub struct Model {
         #[sea_orm(primary_key, auto_increment = false)]
         pub fleet_key: String,
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub target_key: String,
         pub desired_profile_key: Option<String>,
         pub desired_revision: Option<i64>,
         pub desired_fence: Option<i64>,
@@ -121,6 +123,8 @@ pub mod fleet_session_auth {
     pub struct Model {
         #[sea_orm(primary_key, auto_increment = false)]
         pub fleet_key: String,
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub target_key: String,
         pub profile_key: String,
         pub revision: i64,
     }
@@ -139,6 +143,8 @@ pub mod fleet_auth_context_history {
     pub struct Model {
         #[sea_orm(primary_key, auto_increment = false)]
         pub fleet_key: String,
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub target_key: String,
         #[sea_orm(primary_key, auto_increment = false)]
         pub profile_key: String,
         #[sea_orm(primary_key, auto_increment = false)]

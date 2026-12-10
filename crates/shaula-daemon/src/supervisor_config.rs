@@ -11,6 +11,7 @@ impl FleetSupervisor {
         self.store
             .scale_set_upsert(shaula_core::registry::ScaleSetRow {
                 fleet_key: self.config.fleet_key.clone(),
+                target_key: self.target_key(),
                 scale_set_id,
                 owned_scale_set_id: None,
                 name: self.identity.scale_set_name.clone(),
@@ -49,13 +50,21 @@ impl FleetSupervisor {
             revision_clients: std::collections::HashMap::new(),
             github,
             runtime,
+            target_key: identity.target.target_key(),
             config,
             identity,
+            is_primary_target: true,
             runtime_guard: None,
             listener: None,
             setup_info_issuer: None,
             destroy_backoff: Default::default(),
         }
+    }
+
+    #[must_use]
+    pub fn with_primary_target(mut self, primary: bool) -> Self {
+        self.is_primary_target = primary;
+        self
     }
 
     #[must_use]

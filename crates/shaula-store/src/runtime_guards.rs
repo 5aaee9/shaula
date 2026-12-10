@@ -1,11 +1,10 @@
 //! Durable authority checks shared by listeners and runtime observations.
 
-use sea_orm::{DatabaseTransaction, EntityTrait};
+use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder};
 use shaula_core::auth_context::ResolvedAuthContext;
 use shaula_core::registry::FleetRuntimeGuard;
 
-use crate::entities::auth::{fleet_auth_contexts, fleet_session_auth};
-use crate::entities::fleet::fleet_auth_handoffs;
+use crate::entities::auth::fleet_session_auth;
 use crate::entities::{fleet::fleets, lifecycle::fleet_sessions};
 use crate::store::{Store, StoreError, StoreResult};
 
@@ -55,7 +54,8 @@ impl Store {
         {
             return Ok(false);
         }
-        let Some(handoff) = fleet_auth_handoffs::Entity::find_by_id(key).one(tx).await? else {
+        let target_key = expected.target.target_key();
+        let Some(handoff) = Self::handoff_row_on(tx, key, &target_key).await? else {
             return Ok(false);
         };
         if handoff.state != "Observed"
@@ -78,7 +78,7 @@ impl Store {
                 reason: "UnsupportedAuthFormat",
             });
         }
-        let Some(row) = fleet_auth_contexts::Entity::find_by_id(key).one(tx).await? else {
+        let Some(row) = Self::context_row_on(tx, key, &target_key).await? else {
             return Ok(false);
         };
         if row.state != "Observed"
@@ -95,7 +95,13 @@ impl Store {
         };
         let observed = decode_context(row.observed_context_json.as_deref())?;
         let retained = self
-            .auth_execution_context_tx(tx, key, &expected.profile_key, expected.revision)
+            .auth_target_execution_context_tx(
+                tx,
+                key,
+                &target_key,
+                &expected.profile_key,
+                expected.revision,
+            )
             .await?;
         Ok(expected.completes(&desired)
             && observed.as_ref() == Some(expected)
@@ -113,33 +119,52 @@ impl Store {
         if !self.runtime_auth_guard_tx(tx, key, guard, context).await? {
             return Ok(false);
         }
-        let Some(session) = fleet_sessions::Entity::find_by_id(key).one(tx).await? else {
+        let target_key = context.target.target_key();
+        let Some(session) = Self::session_row_on(tx, key, &target_key).await? else {
             return Ok(false);
         };
         if session.epoch != epoch || !session_active(&session) {
             return Ok(false);
         }
-        let ownership = crate::entities::lifecycle::scale_set_state::Entity::find_by_id(key)
-            .one(tx)
-            .await?;
+        let ownership = Self::scale_set_target_get_on(tx, key, &target_key).await?;
         if !ownership
             .is_some_and(|o| o.scale_set_id == Some(session.scale_set_id) && o.state == "Adopted")
         {
             return Ok(false);
         }
-        let retained = self.session_auth_context_tx(tx, key).await?;
+        let retained = self
+            .session_target_auth_context_tx(tx, key, &target_key)
+            .await?;
         Ok(retained.as_ref() == Some(context))
     }
 
-    pub(crate) async fn session_auth_context_tx(
+    pub(crate) async fn session_target_auth_context_tx(
         &self,
         tx: &DatabaseTransaction,
         key: &str,
+        target_key: &str,
     ) -> StoreResult<Option<ResolvedAuthContext>> {
-        let Some(row) = fleet_session_auth::Entity::find_by_id(key).one(tx).await? else {
+        let mut row =
+            fleet_session_auth::Entity::find_by_id((key.to_string(), target_key.to_string()))
+                .one(tx)
+                .await?;
+        if row.is_none() {
+            if !target_key.is_empty() {
+                row = fleet_session_auth::Entity::find_by_id((key.to_string(), String::new()))
+                    .one(tx)
+                    .await?;
+            } else {
+                row = fleet_session_auth::Entity::find()
+                    .filter(fleet_session_auth::Column::FleetKey.eq(key))
+                    .order_by_asc(fleet_session_auth::Column::TargetKey)
+                    .one(tx)
+                    .await?;
+            }
+        }
+        let Some(row) = row else {
             return Ok(None);
         };
-        self.auth_execution_context_tx(tx, key, &row.profile_key, row.revision)
+        self.auth_target_execution_context_tx(tx, key, target_key, &row.profile_key, row.revision)
             .await
     }
 }

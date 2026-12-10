@@ -18,6 +18,7 @@ async fn generation(
 ) -> TestResult {
     store
         .generation_insert(GenerationRecord {
+            target_key: None,
             id: id.into(),
             fleet_key: fleet.into(),
             runner_name: format!("runner-{id}"),

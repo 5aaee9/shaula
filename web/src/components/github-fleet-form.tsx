@@ -4,7 +4,13 @@ import { useAuthProfiles, useTemplatePools, useTemplates } from "@/lib/queries";
 import { canChooseProfile } from "@/lib/profile-choice";
 import { authChoices, templateChoices } from "@/lib/runner-backend";
 import { githubFleetBody, githubFleetProblem } from "@/lib/fleet-form-body";
-import type { ChangeRef, FleetResource, GitHubFleetSpec } from "@/lib/types";
+import {
+  githubTargets,
+  type ChangeRef,
+  type FleetResource,
+  type GitHubFleetSpec,
+  type GitHubTarget,
+} from "@/lib/types";
 import { useFleetInputs } from "@/lib/use-fleet-inputs";
 import { useFleetPlacement } from "@/lib/use-fleet-placement";
 import { useFleetSubmit } from "@/lib/use-fleet-submit";
@@ -71,7 +77,12 @@ export function GitHubFleetForm({
   const templateAllowed =
     (editing && editor.reference === original?.template_profile_ref) ||
     canChooseProfile(templates, editor.template, editor.canRead);
+  const rawTargets = githubTargets(spec.github);
+  const targets: GitHubTarget[] = rawTargets.length
+    ? rawTargets
+    : [{ kind: "organization", owner: "" }];
   const problem = githubFleetProblem({
+    targets,
     placement: draft.placement,
     editor,
     authAllowed,
@@ -83,6 +94,17 @@ export function GitHubFleetForm({
   const canSubmit = problem?.kind !== "selection";
   function github(patch: Partial<GitHubFleetSpec["github"]>) {
     setSpec({ ...spec, github: { ...spec.github, ...patch } });
+  }
+  function updateTargets(nextTargets: GitHubTarget[]) {
+    setSpec({
+      ...spec,
+      capacity: nextTargets.length > 1 ? { ...spec.capacity, min_runners: 0 } : spec.capacity,
+      github: {
+        ...spec.github,
+        target: nextTargets.length === 1 ? nextTargets[0] : undefined,
+        targets: nextTargets.length > 1 ? nextTargets : undefined,
+      },
+    });
   }
   return (
     <FleetFormFrame
@@ -116,11 +138,7 @@ export function GitHubFleetForm({
           />
         </Field>
       </FleetStage>
-      <GitHubTargetStage
-        editing={editing}
-        target={spec.github.target}
-        onChange={(target) => github({ target })}
-      />
+      <GitHubTargetStage targets={targets} onChange={updateTargets} />
       <GitHubAuthStage
         value={spec.github.auth_profile_ref}
         original={originalAuth}

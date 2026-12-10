@@ -70,16 +70,19 @@ export function FleetStage({ title, children }: { title: string; children: React
 export function RunnerCountField({
   label,
   value,
+  disabled,
   onChange,
 }: {
   label: string;
   value: number;
+  disabled?: boolean;
   onChange: (value: number) => void;
 }) {
   return (
     <Field label={label}>
       <Input
         required
+        disabled={disabled}
         type="number"
         min={0}
         step={1}

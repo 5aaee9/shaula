@@ -67,6 +67,8 @@ pub mod fleet_auth_handoffs {
     pub struct Model {
         #[sea_orm(primary_key, auto_increment = false)]
         pub fleet_key: String,
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub target_key: String,
         pub desired_profile_key: String,
         pub desired_revision: i64,
         pub observed_profile_key: Option<String>,

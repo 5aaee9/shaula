@@ -57,13 +57,28 @@ impl ControlPlane {
                 if !seen_fleets.insert(&dependent.fleet_key) {
                     continue;
                 }
-                if let Some(context) = self
+                let contexts = self
                     .store
-                    .fleet_auth_context_get(&dependent.fleet_key)
-                    .await?
-                {
-                    let handoff = self.store.handoff_get(&dependent.fleet_key).await?;
-                    routes.push((context, handoff));
+                    .fleet_auth_context_list(&dependent.fleet_key)
+                    .await?;
+                if contexts.is_empty() {
+                    if let Some(context) = self
+                        .store
+                        .fleet_auth_context_get(&dependent.fleet_key)
+                        .await?
+                    {
+                        let handoff = self.store.handoff_get(&dependent.fleet_key).await?;
+                        routes.push((context, handoff));
+                    }
+                } else {
+                    let handoffs = self.store.handoff_list(&dependent.fleet_key).await?;
+                    for context in contexts {
+                        let handoff = handoffs
+                            .iter()
+                            .find(|h| h.target_key == context.target_key)
+                            .cloned();
+                        routes.push((context, handoff));
+                    }
                 }
             }
         }

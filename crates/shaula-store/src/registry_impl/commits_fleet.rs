@@ -258,13 +258,9 @@ impl SqliteControlPlane {
             // credential reference lives on the immutable Fleet revision.
             let is_forgejo = crate::spec_is_pool(&facts.spec_json);
             if !is_forgejo {
-                self.store
-                    .handoff_set_desired(&tx, &facts.resource_key, profile_key, resolved)
-                    .await
-                    .map_err(core_err)?;
                 match self
                     .store
-                    .fleet_auth_context_commit_tx(
+                    .fleet_targets_auth_commit_tx(
                         &tx,
                         &facts.resource_key,
                         profile_key,

@@ -150,13 +150,14 @@ async fn scale_set_ownership_migration_failure_rolls_back_schema_and_retries() -
     assert_eq!(owned(&store).await?, Some(42));
     assert_eq!(
         scalar(&store, "SELECT COUNT(*) AS value FROM seaql_migrations").await?,
-        33
+        34
     );
     Ok(())
 }
 
 fn row(state: &str) -> ScaleSetRow {
     ScaleSetRow {
+        target_key: String::new(),
         fleet_key: "fleet".into(),
         scale_set_id: Some(42),
         owned_scale_set_id: None,

@@ -83,6 +83,42 @@ impl GitHubTarget {
             }
         }
     }
+
+    /// Canonical lowercased identifier used to namespace per-target state
+    /// rows inside a multi-target Fleet.
+    pub fn target_key(&self) -> String {
+        match self {
+            GitHubTarget::Organization { owner } => {
+                format!("organization:{}", owner.to_ascii_lowercase())
+            }
+            GitHubTarget::Repository { owner, repository } => format!(
+                "repository:{}/{}",
+                owner.to_ascii_lowercase(),
+                repository.to_ascii_lowercase()
+            ),
+        }
+    }
+
+    /// GitHub owner and repository names are case-insensitive; two targets
+    /// address the same remote scope when their canonical keys match.
+    pub fn same_target(&self, other: &Self) -> bool {
+        self.target_key() == other.target_key()
+    }
+
+    /// Reconstructs a [`GitHubTarget`] from its canonical `target_key()`.
+    pub fn from_target_key(key: &str) -> Option<Self> {
+        if let Some(owner) = key.strip_prefix("organization:") {
+            return (!owner.is_empty()).then(|| Self::Organization {
+                owner: owner.to_string(),
+            });
+        }
+        let rest = key.strip_prefix("repository:")?;
+        let (owner, repo) = rest.split_once('/')?;
+        (!owner.is_empty() && !repo.is_empty()).then(|| Self::Repository {
+            owner: owner.to_string(),
+            repository: repo.to_string(),
+        })
+    }
 }
 
 fn normalize_name(value: &str) -> CoreResult<String> {

@@ -51,6 +51,7 @@ async fn fleet_labels_can_change_after_creation() -> Result<(), Box<dyn std::err
     // Existing work must not turn a routing-only edit into a replacement gate.
     store
         .generation_insert(GenerationRecord {
+            target_key: None,
             id: "busy-generation".into(),
             fleet_key: "linux-x64".into(),
             runner_name: "busy-runner".into(),

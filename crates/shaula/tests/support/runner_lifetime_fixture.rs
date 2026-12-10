@@ -193,6 +193,7 @@ impl Fixture {
     pub async fn seed(&self, proof: bool) -> TestResult {
         self.store
             .generation_insert(GenerationRecord {
+                target_key: None,
                 id: "gen".into(),
                 fleet_key: "f1".into(),
                 runner_name: "runner".into(),

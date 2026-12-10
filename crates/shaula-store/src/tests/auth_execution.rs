@@ -223,6 +223,7 @@ async fn historical_generation_and_session_references_survive_cross_profile_hand
         .unwrap();
     store
         .generation_insert(shaula_core::registry::GenerationRecord {
+            target_key: None,
             id: "generation".into(),
             fleet_key: "fleet".into(),
             runner_name: "runner".into(),

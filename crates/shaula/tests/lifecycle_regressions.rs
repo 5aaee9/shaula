@@ -127,6 +127,7 @@ async fn guarded_generation_insert_rejects_a_stale_fleet_revision() {
     let inserted = store
         .generation_insert_guarded(
             GenerationRecord {
+                target_key: None,
                 id: "stale-generation".into(),
                 fleet_key: "f1".into(),
                 runner_name: "runner-stale".into(),
@@ -205,6 +206,7 @@ async fn cleanup_with_missing_auth_reference_is_quarantined() {
     supervisor.tick(5).await.unwrap(); // settle the Pending handoff first.
     store
         .generation_insert(GenerationRecord {
+            target_key: None,
             id: "orphan-auth".into(),
             fleet_key: "f1".into(),
             runner_name: "runner-orphan-auth".into(),

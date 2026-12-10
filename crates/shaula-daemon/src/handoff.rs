@@ -40,7 +40,8 @@ pub async fn run_handoff(
 ) -> CoreResult<HandoffProgress> {
     // Evaluated only on a blocking path, exactly as the inline sums were.
     let blocked_until = || now + HANDOFF_BACKOFF_MS;
-    let Some(handoff) = store.handoff_get(fleet_key).await? else {
+    let target_key = identity.target.target_key();
+    let Some(handoff) = store.handoff_target_get(fleet_key, &target_key).await? else {
         return Ok(HandoffProgress::UpToDate);
     };
     if &handoff.desired != authority {
@@ -50,7 +51,8 @@ pub async fn run_handoff(
         // Ref equality alone is not authority (F7): a v2 desired revision
         // also requires its observed context and completed handoff. Fleet
         // replacements retain the old tuple while reopening Pending proof.
-        let context_settled = observed_context_settled(store, fleet_key, &handoff.desired).await?;
+        let context_settled =
+            observed_context_settled(store, fleet_key, &target_key, &handoff.desired).await?;
         if context_settled {
             return Ok(HandoffProgress::UpToDate);
         }
@@ -69,7 +71,9 @@ pub async fn run_handoff(
     let Some(fleet) = store.fleet_get(fleet_key).await? else {
         return Ok(HandoffProgress::Retry);
     };
-    let desired_context = store.fleet_auth_context_get(fleet_key).await?;
+    let desired_context = store
+        .fleet_auth_context_target_get(fleet_key, &target_key)
+        .await?;
     let expectation = shaula_core::registry::AuthHandoffExpectation {
         mutation_fence: fleet.mutation_fence,
         desired_context_json: desired_context
@@ -86,6 +90,7 @@ pub async fn run_handoff(
         return record_failure(
             store,
             fleet_key,
+            &target_key,
             authority,
             &expectation,
             "UnsupportedAuthenticationRevision",
@@ -97,6 +102,7 @@ pub async fn run_handoff(
         return record_failure(
             store,
             fleet_key,
+            &target_key,
             authority,
             &expectation,
             &failure.summary(),
@@ -127,8 +133,9 @@ pub async fn run_handoff(
             {
                 ExactContext::Verified(context_json) => {
                     match store
-                        .handoff_acknowledge(
+                        .handoff_target_acknowledge(
                             fleet_key,
+                            &target_key,
                             &desired_key,
                             desired_revision,
                             Some(&context_json),
@@ -141,11 +148,10 @@ pub async fn run_handoff(
                         }
                         shaula_core::registry::FleetContextAck::Stale => Ok(HandoffProgress::Retry),
                         shaula_core::registry::FleetContextAck::IdentityDrift => {
-                            // A same-name rebuild or ownership transfer is
-                            // never silently accepted; evidence is kept.
                             record_failure(
                                 store,
                                 fleet_key,
+                                &target_key,
                                 authority,
                                 &expectation,
                                 "TargetIdentityChanged",
@@ -159,6 +165,7 @@ pub async fn run_handoff(
                     record_failure(
                         store,
                         fleet_key,
+                        &target_key,
                         authority,
                         &expectation,
                         &reason,
@@ -172,6 +179,7 @@ pub async fn run_handoff(
             record_failure(
                 store,
                 fleet_key,
+                &target_key,
                 authority,
                 &expectation,
                 &reason,
@@ -185,13 +193,21 @@ pub async fn run_handoff(
 async fn record_failure(
     store: &Arc<dyn ControlPlaneStore>,
     fleet_key: &str,
+    target_key: &str,
     authority: &(String, i64),
     expectation: &shaula_core::registry::AuthHandoffExpectation,
     reason: &str,
     retry_at: i64,
 ) -> CoreResult<HandoffProgress> {
     if store
-        .handoff_mark_blocked(fleet_key, authority, expectation, reason, retry_at)
+        .handoff_target_mark_blocked(
+            fleet_key,
+            target_key,
+            authority,
+            expectation,
+            reason,
+            retry_at,
+        )
         .await?
     {
         Ok(HandoffProgress::Blocked)
@@ -213,6 +229,7 @@ enum ExactContext {
 async fn observed_context_settled(
     store: &Arc<dyn ControlPlaneStore>,
     fleet_key: &str,
+    target_key: &str,
     desired: &(String, i64),
 ) -> CoreResult<bool> {
     let Some(revision_row) = store.auth_revision_get(&desired.0, desired.1).await? else {
@@ -221,7 +238,10 @@ async fn observed_context_settled(
     if !revision_row.is_github_app_v2() {
         return Ok(false);
     }
-    let Some(context_row) = store.fleet_auth_context_get(fleet_key).await? else {
+    let Some(context_row) = store
+        .fleet_auth_context_target_get(fleet_key, target_key)
+        .await?
+    else {
         return Ok(false);
     };
     let Some(json) = context_row.observed_context_json else {

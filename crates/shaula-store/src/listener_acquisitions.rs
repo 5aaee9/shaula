@@ -11,11 +11,20 @@ use crate::entities::listener::listener_acquisitions as acquisitions;
 use crate::query_ext::col;
 use crate::{Store, StoreError, StoreResult};
 
+fn target_key_candidates(target_key: &str) -> Vec<&str> {
+    if target_key.is_empty() {
+        vec![""]
+    } else {
+        vec![target_key, ""]
+    }
+}
+
 impl Store {
     pub(crate) async fn listener_acquisitions_insert_tx(
         &self,
         tx: &DatabaseTransaction,
         fleet: &str,
+        target_key: &str,
         epoch: i64,
         message: &PollMessage,
         now: i64,
@@ -26,6 +35,7 @@ impl Store {
             }
             acquisitions::Entity::insert(acquisitions::ActiveModel {
                 fleet_key: Set(fleet.to_owned()),
+                target_key: Set(target_key.to_owned()),
                 epoch: Set(epoch),
                 message_id: Set(message.message_id),
                 runner_request_id: Set(job.runner_request_id),
@@ -35,6 +45,7 @@ impl Store {
             .on_conflict(
                 OnConflict::columns([
                     acquisitions::Column::FleetKey,
+                    acquisitions::Column::TargetKey,
                     acquisitions::Column::Epoch,
                     acquisitions::Column::RunnerRequestId,
                 ])
@@ -46,6 +57,7 @@ impl Store {
         }
         Ok(())
     }
+
     pub(crate) async fn listener_acquire_start(
         &self,
         fleet: &str,
@@ -72,13 +84,21 @@ impl Store {
             return Err(StoreError::Corrupt("acquisition before message ACK".into()));
         }
         let ids = self
-            .listener_message_view_tx(&tx, fleet, context.epoch, row.message_id, true)
+            .listener_message_view_tx(
+                &tx,
+                fleet,
+                &row.target_key,
+                context.epoch,
+                row.message_id,
+                true,
+            )
             .await?
             .pending_request_ids;
         acquisitions::Entity::update_many()
             .col_expr(acquisitions::Column::State, Expr::value("AcquireStarting"))
             .col_expr(acquisitions::Column::UpdatedAt, Expr::value(now))
             .filter(acquisitions::Column::FleetKey.eq(fleet))
+            .filter(acquisitions::Column::TargetKey.eq(&row.target_key))
             .filter(acquisitions::Column::Epoch.eq(context.epoch))
             .filter(acquisitions::Column::MessageId.eq(message_id))
             .filter(acquisitions::Column::State.eq("Pending"))
@@ -97,15 +117,14 @@ impl Store {
         now: i64,
     ) -> StoreResult<bool> {
         let tx = self.begin().await?;
-        if self
+        let Some(msg_row) = self
             .listener_message_tx(&tx, fleet, context, message_id)
             .await?
-            .is_none()
-        {
+        else {
             return Err(StoreError::Corrupt(
                 "acquisition completion message missing".into(),
             ));
-        }
+        };
         let rows = acquisitions::Entity::find()
             .select_only()
             .columns([
@@ -113,6 +132,7 @@ impl Store {
                 acquisitions::Column::State,
             ])
             .filter(acquisitions::Column::FleetKey.eq(fleet))
+            .filter(acquisitions::Column::TargetKey.eq(&msg_row.target_key))
             .filter(acquisitions::Column::Epoch.eq(context.epoch))
             .filter(acquisitions::Column::MessageId.eq(message_id))
             .into_tuple::<(i64, String)>()
@@ -137,25 +157,22 @@ impl Store {
                 .col_expr(acquisitions::Column::State, Expr::value(state))
                 .col_expr(acquisitions::Column::UpdatedAt, Expr::value(now))
                 .filter(acquisitions::Column::FleetKey.eq(fleet))
+                .filter(acquisitions::Column::TargetKey.eq(&msg_row.target_key))
                 .filter(acquisitions::Column::Epoch.eq(context.epoch))
                 .filter(acquisitions::Column::RunnerRequestId.eq(id))
                 .exec(&tx)
                 .await?;
         }
-        // A corrupt or replaced current authority cannot erase the outcome
-        // of an effect that already reached GitHub. Commit it before returning
-        // any current-authority validation error.
         let current = self.listener_context_current_tx(&tx, fleet, context).await;
         tx.commit().await?;
         current
     }
 
-    /// Called under the exclusive session-effect gate. Pending never left
-    /// the daemon; Starting may have reached GitHub and must remain uncertain.
     pub(crate) async fn listener_session_end_tx(
         &self,
         tx: &DatabaseTransaction,
         fleet: &str,
+        target_key: &str,
         epoch: i64,
     ) -> StoreResult<()> {
         let ended: SimpleExpr =
@@ -165,6 +182,7 @@ impl Store {
         acquisitions::Entity::update_many()
             .col_expr(acquisitions::Column::State, ended)
             .filter(acquisitions::Column::FleetKey.eq(fleet))
+            .filter(acquisitions::Column::TargetKey.is_in(target_key_candidates(target_key)))
             .filter(acquisitions::Column::Epoch.eq(epoch))
             .filter(acquisitions::Column::State.is_in(["Pending", "AcquireStarting"]))
             .exec(tx)
@@ -172,12 +190,11 @@ impl Store {
         Ok(())
     }
 
-    /// A fresh replacement session's authoritative initial statistics now
-    /// cover demand. Keep the historical outcome; release only its live pin.
     pub(crate) async fn listener_reconcile_old_tx(
         &self,
         tx: &DatabaseTransaction,
         fleet: &str,
+        target_key: &str,
         epoch: i64,
         now: i64,
     ) -> StoreResult<()> {
@@ -188,6 +205,7 @@ impl Store {
             )
             .col_expr(acquisitions::Column::UpdatedAt, Expr::value(now))
             .filter(acquisitions::Column::FleetKey.eq(fleet))
+            .filter(acquisitions::Column::TargetKey.is_in(target_key_candidates(target_key)))
             .filter(acquisitions::Column::Epoch.lt(epoch))
             .filter(acquisitions::Column::State.eq("Uncertain"))
             .exec(tx)

@@ -221,6 +221,119 @@ impl HandoffStore for SqliteControlPlane {
             .await
             .map_err(core_err)
     }
+    async fn handoff_target_get(
+        &self,
+        fleet_key: &str,
+        target_key: &str,
+    ) -> CoreResult<Option<AuthHandoffRow>> {
+        self.store
+            .handoff_target_get(fleet_key, target_key)
+            .await
+            .map_err(core_err)?
+            .map(auth_handoff_row)
+            .transpose()
+            .map_err(core_err)
+    }
+    async fn handoff_list(&self, fleet_key: &str) -> CoreResult<Vec<AuthHandoffRow>> {
+        self.store
+            .handoff_list(fleet_key)
+            .await
+            .map_err(core_err)?
+            .into_iter()
+            .map(auth_handoff_row)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(core_err)
+    }
+    async fn handoff_target_acknowledge(
+        &self,
+        fleet_key: &str,
+        target_key: &str,
+        profile_key: &str,
+        revision: i64,
+        context_json: Option<&str>,
+        expectation: &shaula_core::registry::AuthHandoffExpectation,
+    ) -> CoreResult<shaula_core::registry::FleetContextAck> {
+        self.store
+            .handoff_target_acknowledge(
+                fleet_key,
+                target_key,
+                profile_key,
+                revision,
+                context_json,
+                expectation,
+            )
+            .await
+            .map_err(core_err)
+    }
+    async fn handoff_target_mark_blocked(
+        &self,
+        fleet_key: &str,
+        target_key: &str,
+        authority: &(String, i64),
+        expectation: &shaula_core::registry::AuthHandoffExpectation,
+        reason: &str,
+        retry_at: i64,
+    ) -> CoreResult<bool> {
+        self.store
+            .handoff_target_mark_blocked(
+                fleet_key,
+                target_key,
+                authority,
+                expectation,
+                reason,
+                retry_at,
+            )
+            .await
+            .map_err(core_err)
+    }
+    async fn handoff_target_delete_cleanup(
+        &self,
+        fleet_key: &str,
+        target_key: &str,
+    ) -> CoreResult<bool> {
+        self.store
+            .handoff_target_delete_cleanup(fleet_key, target_key)
+            .await
+            .map_err(core_err)
+    }
+    async fn fleet_auth_context_target_get(
+        &self,
+        fleet_key: &str,
+        target_key: &str,
+    ) -> CoreResult<Option<shaula_core::registry::FleetAuthContextRow>> {
+        Ok(self
+            .store
+            .fleet_auth_context_target_get(fleet_key, target_key)
+            .await
+            .map_err(core_err)?
+            .map(crate::auth_policy_repo::fleet_auth_context_row))
+    }
+    async fn fleet_auth_context_list(
+        &self,
+        fleet_key: &str,
+    ) -> CoreResult<Vec<shaula_core::registry::FleetAuthContextRow>> {
+        Ok(self
+            .store
+            .fleet_auth_context_list(fleet_key)
+            .await
+            .map_err(core_err)?
+            .into_iter()
+            .map(crate::auth_policy_repo::fleet_auth_context_row)
+            .collect())
+    }
+    async fn fleet_auth_context_target_block(
+        &self,
+        fleet_key: &str,
+        target_key: &str,
+        reason: &str,
+        retry_at: i64,
+        now: i64,
+    ) -> CoreResult<()> {
+        self.store
+            .fleet_auth_context_target_block(fleet_key, target_key, reason, retry_at, now)
+            .await
+            .map_err(core_err)
+    }
 }
 
 #[async_trait]

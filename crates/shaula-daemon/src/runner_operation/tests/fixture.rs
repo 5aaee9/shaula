@@ -144,6 +144,7 @@ impl Fixture {
         let store = Arc::new(SqliteControlPlane::new(db, artifact_root.clone()));
         store
             .scale_set_upsert(ScaleSetRow {
+                target_key: String::new(),
                 fleet_key: FLEET.into(),
                 scale_set_id: Some(42),
                 owned_scale_set_id: None,
@@ -184,6 +185,7 @@ impl Fixture {
     pub fn operation(&self) -> RunnerOperation<'_, Adapter<'_>> {
         let registrations = match self.backend {
             Backend::Github => Adapter::Github(GithubRegistrations {
+                target_key: "",
                 fleet_key: FLEET,
                 lifecycle: self.store.as_ref(),
                 store: self.store.as_ref(),

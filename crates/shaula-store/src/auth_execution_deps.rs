@@ -31,17 +31,30 @@ fn desired_head() -> SimpleExpr {
     ))
 }
 
+fn target_json_for_key(spec: &str, target_key: &str) -> StoreResult<String> {
+    if !target_key.is_empty() && !crate::spec_is_pool(spec) {
+        if let Some(found) = crate::github_targets_from_spec_json(spec)?
+            .into_iter()
+            .find(|t| t.target_key() == target_key)
+        {
+            return serde_json::to_string(&found).map_err(|e| StoreError::Corrupt(e.to_string()));
+        }
+    }
+    target_from_spec(spec)
+}
+
 impl Store {
     /// Auth references a Fleet still holds outside its Generations: the
-    /// observed handoff, the live session, and messages with open acquisitions.
+    /// observed handoffs, live sessions, and messages with open acquisitions.
     async fn auth_fleet_refs_tx(
         &self,
         tx: &DatabaseTransaction,
         fleet: &str,
-    ) -> StoreResult<Vec<((String, i64), String)>> {
+    ) -> StoreResult<Vec<(String, (String, i64), String)>> {
         let observed = handoffs::Entity::find()
             .select_only()
             .columns([
+                handoffs::Column::TargetKey,
                 handoffs::Column::ObservedProfileKey,
                 handoffs::Column::ObservedRevision,
             ])
@@ -53,12 +66,13 @@ impl Store {
             .inner_join_on(fleet_revisions::Entity, desired_head())
             .filter(handoffs::Column::FleetKey.eq(fleet))
             .filter(handoffs::Column::ObservedProfileKey.is_not_null())
-            .into_tuple::<(String, i64, String)>()
+            .into_tuple::<(String, String, i64, String)>()
             .all(tx)
             .await?;
         let session = fleet_session_auth::Entity::find()
             .select_only()
             .columns([
+                fleet_session_auth::Column::TargetKey,
                 fleet_session_auth::Column::ProfileKey,
                 fleet_session_auth::Column::Revision,
             ])
@@ -68,7 +82,11 @@ impl Store {
                 same(
                     fleet_sessions::Column::FleetKey,
                     fleet_session_auth::Column::FleetKey,
-                ),
+                )
+                .and(same(
+                    fleet_sessions::Column::TargetKey,
+                    fleet_session_auth::Column::TargetKey,
+                )),
             )
             .inner_join_on(
                 fleets::Entity,
@@ -76,13 +94,17 @@ impl Store {
             )
             .inner_join_on(fleet_revisions::Entity, desired_head())
             .filter(fleet_session_auth::Column::FleetKey.eq(fleet))
-            .into_tuple::<(String, i64, String)>()
+            .into_tuple::<(String, String, i64, String)>()
             .all(tx)
             .await?;
         let open = probe(acquisitions::Entity)
             .and_where(same(
                 acquisitions::Column::FleetKey,
                 messages::Column::FleetKey,
+            ))
+            .and_where(same(
+                acquisitions::Column::TargetKey,
+                messages::Column::TargetKey,
             ))
             .and_where(same(acquisitions::Column::Epoch, messages::Column::Epoch))
             .and_where(same(
@@ -97,7 +119,11 @@ impl Store {
             .to_owned();
         let pending = messages::Entity::find()
             .select_only()
-            .columns([messages::Column::ProfileKey, messages::Column::AuthRevision])
+            .columns([
+                messages::Column::TargetKey,
+                messages::Column::ProfileKey,
+                messages::Column::AuthRevision,
+            ])
             .column(fleet_revisions::Column::SpecJson)
             .inner_join_on(
                 fleet_revisions::Entity,
@@ -112,14 +138,14 @@ impl Store {
             )
             .filter(messages::Column::FleetKey.eq(fleet))
             .filter(Expr::exists(open))
-            .into_tuple::<(String, i64, String)>()
+            .into_tuple::<(String, String, i64, String)>()
             .all(tx)
             .await?;
         Ok(observed
             .into_iter()
             .chain(session)
             .chain(pending)
-            .map(|(key, revision, spec)| ((key, revision), spec))
+            .map(|(tk, key, revision, spec)| (tk, (key, revision), spec))
             .collect())
     }
 
@@ -142,6 +168,7 @@ impl Store {
         let live = generations::Entity::find()
             .select_only()
             .column(generations::Column::Id)
+            .column(generations::Column::TargetKey)
             .column(fleet_revisions::Column::SpecJson)
             .inner_join_on(
                 fleet_revisions::Entity,
@@ -160,36 +187,40 @@ impl Store {
                     .ne("Destroyed")
                     .or(Expr::exists(running)),
             )
-            .into_tuple::<(String, String)>()
+            .into_tuple::<(String, Option<String>, String)>()
             .all(tx)
             .await?;
-        for (id, spec) in live {
+        for (id, target_key, spec) in live {
             let reference = self
                 .auth_generation_ref_tx(tx, &id)
                 .await?
                 .ok_or_else(|| StoreError::Corrupt("generation auth reference missing".into()))?;
-            references.push((reference, spec));
+            references.push((target_key.unwrap_or_default(), reference, spec));
         }
         let mut seen_refs = std::collections::HashSet::new();
         let mut result = Vec::new();
-        for (reference, spec) in references {
+        for (target_key, reference, spec) in references {
             if profile.is_some_and(|key| key != reference.0) {
                 continue;
             }
-            if !seen_refs.insert((reference.clone(), spec.clone())) {
+            if !seen_refs.insert((target_key.clone(), reference.clone(), spec.clone())) {
                 continue;
             }
             let revision = self
                 .auth_revision_get_tx(tx, &reference.0, reference.1)
                 .await?
                 .ok_or_else(|| StoreError::Corrupt("execution auth revision missing".into()))?;
-            // Inventory must retain unsupported references for recovery. It
-            // never loads their policy, credential or context as authority.
             let (target_json, context) = if revision.schema_version == 2
                 && revision.kind == "github_app"
             {
                 let context = self
-                    .auth_execution_context_tx(tx, fleet, &reference.0, reference.1)
+                    .auth_target_execution_context_tx(
+                        tx,
+                        fleet,
+                        &target_key,
+                        &reference.0,
+                        reference.1,
+                    )
                     .await?
                     .ok_or_else(|| StoreError::Corrupt("v2 execution context missing".into()))?;
                 (
@@ -198,7 +229,7 @@ impl Store {
                     Some(context),
                 )
             } else {
-                (target_from_spec(&spec)?, None)
+                (target_json_for_key(&spec, &target_key)?, None)
             };
             result.push(ExecutionDependency {
                 target_json,

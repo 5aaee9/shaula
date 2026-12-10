@@ -68,6 +68,10 @@ pub struct FleetObservation {
     /// Active session epoch captured by the observer; `None` requires no
     /// active session. Cleared epochs never establish listener readiness.
     pub session_epoch: Option<i64>,
+    /// Target-scoped session epochs `(target_key, Some(epoch))` for
+    /// multi-target GitHub fleets. When non-empty, every entry must match
+    /// an active session and current execution guard.
+    pub target_epochs: Vec<(String, Option<i64>)>,
     pub phase: FleetObservationPhase,
     pub reason: Option<ReasonCode>,
 }

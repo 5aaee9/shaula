@@ -381,6 +381,7 @@ async fn cascade_re_resolves_the_pool_and_catches_occupied_fleets_up_at_once() {
         .unwrap();
     control_plane
         .generation_insert(shaula_core::registry::GenerationRecord {
+            target_key: None,
             id: "gen-pool-occupied".into(),
             fleet_key: "pool-fleet".into(),
             runner_name: "runner-pool".into(),
@@ -501,6 +502,7 @@ async fn capacity_only_put_keeps_frozen_pool_revision_under_occupancy() {
         .unwrap();
     control_plane
         .generation_insert(shaula_core::registry::GenerationRecord {
+            target_key: None,
             id: "gen-cap".into(),
             fleet_key: "pool-fleet".into(),
             runner_name: "runner-cap".into(),

@@ -72,6 +72,7 @@ impl SqliteControlPlane {
             // Otherwise remains Validating until the provider worker classifies it.
         }
 
+        self.prune_drained_target_cleanups().await?;
         report.profiles_retired = self.scan_retirements(now).await?;
         Ok(report)
     }

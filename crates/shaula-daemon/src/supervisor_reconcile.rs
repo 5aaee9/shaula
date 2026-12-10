@@ -17,7 +17,10 @@ type Diagnostic = Option<ObservationTicket>;
 
 /// Whether a configured runtime guard still admits the fleet head. No
 /// configured guard always admits.
-fn runtime_guard_admits(guard: Option<&FleetRuntimeGuard>, head: Option<&FleetHead>) -> bool {
+pub(crate) fn runtime_guard_admits(
+    guard: Option<&FleetRuntimeGuard>,
+    head: Option<&FleetHead>,
+) -> bool {
     match guard {
         Some(guard) => {
             !head.is_none_or(|head| head.tombstone || FleetRuntimeGuard::from(head) != *guard)
@@ -28,7 +31,7 @@ fn runtime_guard_admits(guard: Option<&FleetRuntimeGuard>, head: Option<&FleetHe
 
 /// Applies a handoff outcome to the report; returns `true` when the tick
 /// must stop after settlement.
-fn handoff_halts(progress: HandoffProgress, report: &mut ReconcileReport) -> bool {
+pub(crate) fn handoff_halts(progress: HandoffProgress, report: &mut ReconcileReport) -> bool {
     report.handoff_acknowledged = matches!(
         progress,
         HandoffProgress::Acknowledged | HandoffProgress::UpToDate
@@ -146,10 +149,10 @@ impl FleetSupervisor {
     }
 
     /// Runs the auth handoff while holding the listener's handoff gate.
-    async fn run_auth_handoff(&self, now: i64) -> CoreResult<HandoffProgress> {
+    pub(crate) async fn run_auth_handoff(&self, now: i64) -> CoreResult<HandoffProgress> {
         let bound_scale_set_id = self
             .store
-            .scale_set_get(&self.config.fleet_key)
+            .scale_set_target_get(&self.config.fleet_key, &self.target_key)
             .await?
             .and_then(|s| s.scale_set_id);
         let handoff_gate = match &self.listener {
@@ -172,14 +175,14 @@ impl FleetSupervisor {
 
     /// The execution Auth Revision Ref when this supervisor's context is
     /// ready and matches the observed handoff; `None` blocks the tick.
-    async fn ready_execution_ref(&self) -> CoreResult<Option<(String, i64)>> {
+    pub(crate) async fn ready_execution_ref(&self) -> CoreResult<Option<(String, i64)>> {
         let execution_ref = (
             self.config.auth_profile_key.clone(),
             self.config.auth_revision,
         );
         let observed = self
             .handoff
-            .handoff_get(&self.config.fleet_key)
+            .handoff_target_get(&self.config.fleet_key, &self.target_key)
             .await?
             .and_then(|handoff| handoff.observed);
         if !self.execution_ready || observed.as_ref() != Some(&execution_ref) {
@@ -191,7 +194,7 @@ impl FleetSupervisor {
 
     /// Decommission pass: stop the listener, retire everything and report
     /// whether every owned generation is terminal.
-    async fn decommission(
+    pub(crate) async fn decommission(
         &self,
         now: i64,
         report: &mut ReconcileReport,
@@ -217,12 +220,15 @@ impl FleetSupervisor {
             .store
             .generations_for_fleet(&self.config.fleet_key)
             .await?;
-        report.decommission_complete = generations.iter().all(|g| g.state.is_terminal());
+        report.decommission_complete = generations
+            .iter()
+            .filter(|g| self.owns_generation(g))
+            .all(|g| g.state.is_terminal());
         Ok(())
     }
 
     /// Ownership create-or-adopt; `false` stops the tick (and the listener).
-    async fn ownership_stage(
+    pub(crate) async fn ownership_stage(
         &self,
         now: i64,
         report: &mut ReconcileReport,
@@ -258,7 +264,7 @@ impl FleetSupervisor {
 
     /// Ensures the listener session (when one is configured); `false`
     /// stops the tick because the listener is not ready.
-    async fn listener_stage(
+    pub(crate) async fn listener_stage(
         &self,
         report: &mut ReconcileReport,
         diagnostic: &mut Diagnostic,
@@ -268,7 +274,7 @@ impl FleetSupervisor {
         };
         let id = self
             .store
-            .scale_set_get(&self.config.fleet_key)
+            .scale_set_target_get(&self.config.fleet_key, &self.target_key)
             .await?
             .and_then(|s| s.scale_set_id);
         let installed_epoch = match id {
@@ -362,7 +368,7 @@ impl FleetSupervisor {
     /// operation before propagating an error so one failure does not
     /// cancel sibling creates that may already have crossed an effect
     /// boundary.
-    async fn run_creates(
+    pub(crate) async fn run_creates(
         &self,
         creates: i64,
         now: i64,

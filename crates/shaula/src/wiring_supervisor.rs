@@ -1,14 +1,17 @@
-//! Fleet client construction from exact desired and observed auth authority.
+//! Multi-target Fleet client construction from exact desired and observed auth authority.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use shaula_core::error::CoreResult;
+use shaula_core::registry::FleetRuntimeGuard;
+use shaula_daemon::multi_target_supervisor::MultiTargetSupervisor;
 
 use super::SupervisorWiring;
-use shaula_core::error::CoreResult;
-use shaula_core::github::ScaleSetIdentity;
-use shaula_core::ports::GitHubAccessPort;
-use shaula_core::registry::FleetRuntimeGuard;
-use shaula_daemon::apply_intent::LedgerApplyIntentSink;
-use shaula_daemon::listener::{FleetListener, ListenerConfig, ListenerDeps};
-use shaula_daemon::supervisor::{FleetSupervisor, FleetSupervisorConfig, FleetSupervisorDeps};
-use std::sync::Arc;
+use leg::LegCacheKey;
+
+#[path = "wiring_supervisor_leg.rs"]
+mod leg;
 
 #[derive(Hash, PartialEq, Eq, Clone)]
 pub(super) struct SupervisorCacheKey {
@@ -16,11 +19,7 @@ pub(super) struct SupervisorCacheKey {
     phase: String,
     fleet_revision: i64,
     fence: i64,
-    desired: (String, i64),
-    observed: Option<(String, i64)>,
-    desired_context: Option<String>,
-    observed_context: Option<String>,
-    execution_contexts: Vec<(String, i64, Option<String>)>,
+    legs: Vec<LegCacheKey>,
 }
 
 #[cfg(test)]
@@ -33,7 +32,7 @@ impl SupervisorWiring {
         key: &str,
         revision: i64,
         phase: &str,
-    ) -> CoreResult<Option<Arc<FleetSupervisor>>> {
+    ) -> CoreResult<Option<Arc<MultiTargetSupervisor>>> {
         let Some(head) = self.store.fleet_get(key).await? else {
             return Ok(None);
         };
@@ -46,20 +45,12 @@ impl SupervisorWiring {
             self.clock.now_unix_ms(),
         );
         diagnostic.reason(Code::ControlDependencyUnavailable, StageId::Authority, true);
-        // `revision` is the caller-captured desired head: a supervisor
-        // built against a stale head must not run (the runtime guard's
-        // fence CAS is the second line of defence).
         if head.desired_revision != revision || head.tombstone {
             return Ok(None);
         }
         let Some(latest) = self.store.fleet_revision_latest(key).await? else {
             return Ok(None);
         };
-        // Spec 0002 §8: DELETE bumps the desired head WITHOUT writing a
-        // spec row, so a deletion-marked fleet's head is strictly ahead
-        // of the last admitted spec revision. The cleanup supervisor is
-        // bound to that LAST ADMITTED spec (identity, labels, template
-        // pins) while its runtime guard stays on the head.
         if head.deletion_marker {
             if latest.revision >= head.desired_revision {
                 return Ok(None);
@@ -71,246 +62,82 @@ impl SupervisorWiring {
         else {
             return Ok(None);
         };
-        // G3: explicit DESIRED vs OBSERVED authority. The EXECUTION
-        // revision is the retained observed reference while a handoff is
-        // in flight; otherwise the active head. Effects run only through
-        // a port bound to the matching persisted context; corrupt
-        // observed JSON fails closed (no executable port).
-        let handoff = self.store.handoff_get(key).await?;
-        let context_row = self.store.fleet_auth_context_get(key).await?;
-        let desired = handoff
-            .as_ref()
-            .map(|h| h.desired.clone())
-            .unwrap_or_else(|| latest.auth_desired.clone());
-        let observed = handoff.as_ref().and_then(|h| h.observed.clone());
-        let (exec_profile, exec_revision) = observed.clone().unwrap_or_else(|| desired.clone());
-        let exec_row = self
-            .store
-            .auth_revision_get(&exec_profile, exec_revision)
-            .await?;
-        if exec_row
-            .as_ref()
-            .is_none_or(|r| r.schema_version != 2 || r.kind != "github_app")
-        {
-            return Ok(None);
+        let desired_keys: BTreeSet<String> =
+            spec.github.targets.iter().map(|t| t.target_key()).collect();
+        let mut prepared_active = Vec::with_capacity(spec.github.targets.len());
+        for (idx, target) in spec.github.targets.iter().enumerate() {
+            let Some(leg) = self
+                .inspect_target_leg(key, &latest, target.clone(), idx == 0, false)
+                .await?
+            else {
+                return Ok(None);
+            };
+            prepared_active.push(leg);
         }
-        let mut observed_context = None;
-        if let Some(row) = &context_row {
-            if row.observed.as_ref() == Some(&(exec_profile.clone(), exec_revision)) {
-                if let Some(json) = &row.observed_context_json {
-                    match serde_json::from_str::<shaula_core::auth_context::ResolvedAuthContext>(
-                        json,
-                    ) {
-                        Ok(ctx) => observed_context = Some(ctx),
-                        // A corrupt observed authority for a v2 execution
-                        // ref can never be replaced by an in-memory pin.
-                        Err(_) => return Ok(None),
+        let mut draining_keys = BTreeSet::new();
+        for row in self.store.handoff_list(key).await? {
+            if !row.target_key.is_empty() && !desired_keys.contains(&row.target_key) {
+                draining_keys.insert(row.target_key);
+            }
+        }
+        for gen in self.lifecycle.generations_for_fleet(key).await? {
+            if !gen.state.is_terminal() {
+                if let Some(tk) = gen.target_key {
+                    if !tk.is_empty() && !desired_keys.contains(&tk) {
+                        draining_keys.insert(tk);
                     }
                 }
             }
         }
-        if observed.is_some() {
-            let Some(ctx) = &observed_context else {
-                return Ok(None);
-            };
-            if ctx.profile_key != exec_profile
-                || ctx.revision != exec_revision
-                || ctx.target != spec.github.target
-                || !ctx.has_complete_identity()
-            {
-                return Ok(None);
+        let mut prepared_draining = Vec::new();
+        for tk in &draining_keys {
+            if let Some(target) = self.resolve_draining_target(key, tk).await? {
+                if let Some(leg) = self
+                    .inspect_target_leg(key, &latest, target, false, true)
+                    .await?
+                {
+                    prepared_draining.push(leg);
+                }
             }
         }
-        let execution_ready = observed.is_some();
         let guard = FleetRuntimeGuard::from(&head);
-        let fence = guard.mutation_fence;
-        let mut execution_contexts = Vec::new();
-        let mut execution_context_map = std::collections::HashMap::new();
-        for (profile, revision) in self.store.auth_execution_refs(key).await? {
-            let context = self
-                .store
-                .auth_execution_context_get(key, &profile, revision)
-                .await?;
-            let json = context
-                .as_ref()
-                .map(serde_json::to_string)
-                .transpose()
-                .map_err(|_| {
-                    shaula_core::error::CoreError::new(
-                        shaula_core::error::ReasonCode::Internal,
-                        "execution context serialization failed",
-                    )
-                })?;
-            if let Some(ctx) = context {
-                execution_context_map.insert((profile.clone(), revision), ctx);
-            }
-            execution_contexts.push((profile, revision, json));
+        let mut legs_key = Vec::with_capacity(prepared_active.len() + prepared_draining.len());
+        for leg in prepared_active.iter().chain(prepared_draining.iter()) {
+            legs_key.push(leg.cache_key.clone());
         }
-        execution_contexts.sort();
         let cache_key = SupervisorCacheKey {
             fleet: key.to_string(),
             phase: phase.to_string(),
             fleet_revision: revision,
-            fence,
-            desired: desired.clone(),
-            observed,
-            desired_context: context_row
-                .as_ref()
-                .and_then(|r| r.desired_context_json.clone()),
-            observed_context: context_row
-                .as_ref()
-                .and_then(|r| r.observed_context_json.clone()),
-            execution_contexts,
+            fence: guard.mutation_fence,
+            legs: legs_key,
         };
         if !self.cache.contains_key(&cache_key) {
-            let Some(credential) = crate::wiring_credential::build_credential(
-                &self.store,
-                &exec_profile,
-                exec_revision,
-                &spec.github.target,
-            )
-            .await?
-            else {
-                return Ok(None);
-            };
-            let client = self
-                .auth_worker_endpoints
-                .probe_client(spec.github.target.clone(), credential, self.clock.clone())?
-                .with_expected_context(observed_context.clone());
-            let github: Arc<dyn GitHubAccessPort> = Arc::new(client);
-            let mut revision_clients = std::collections::HashMap::new();
-            for (profile, revision, _) in &cache_key.execution_contexts {
-                if profile == &exec_profile && *revision == exec_revision && execution_ready {
-                    revision_clients.insert((profile.clone(), *revision), github.clone());
-                    continue;
-                }
-                let context = execution_context_map.remove(&(profile.clone(), *revision));
-                let row = self.store.auth_revision_get(profile, *revision).await?;
-                if row.as_ref().is_none_or(|r| {
-                    r.schema_version != 2 || r.kind != "github_app" || context.is_none()
-                }) {
-                    continue; // no authority: cleanup retains occupancy and retries
-                }
-                if context.as_ref().is_none_or(|c| {
-                    c.profile_key != *profile
-                        || c.revision != *revision
-                        || c.target != spec.github.target
-                        || !c.has_complete_identity()
-                }) {
-                    continue;
-                }
-                let Some(credential) = crate::wiring_credential::build_credential(
-                    &self.store,
-                    profile,
-                    *revision,
-                    &spec.github.target,
-                )
-                .await?
-                else {
-                    continue;
+            let mut active = Vec::with_capacity(prepared_active.len());
+            for leg in prepared_active {
+                let Some(sup) = self.build_target_leg(key, &spec, &guard, leg).await? else {
+                    return Ok(None);
                 };
-                let client = self
-                    .auth_worker_endpoints
-                    .probe_client(spec.github.target.clone(), credential, self.clock.clone())?
-                    .with_expected_context(context);
-                revision_clients.insert(
-                    (profile.clone(), *revision),
-                    Arc::new(client) as Arc<dyn GitHubAccessPort>,
-                );
+                active.push(sup);
             }
-            // A rotation is verified with its desired credential. Existing
-            // effects remain bound to their observed credential/context.
-            let Some(desired_credential) = crate::wiring_credential::build_credential(
-                &self.store,
-                &desired.0,
-                desired.1,
-                &spec.github.target,
-            )
-            .await?
-            else {
-                return Ok(None);
-            };
-            let handoff_github = Arc::new(self.auth_worker_endpoints.probe_client(
-                spec.github.target.clone(),
-                desired_credential,
-                self.clock.clone(),
-            )?);
-            let identity = ScaleSetIdentity {
-                target: spec.github.target.clone(),
-                runner_group: spec.github.runner_group.clone(),
-                scale_set_name: spec.github.scale_set_name.clone(),
-            };
-            let labels = spec
-                .github
-                .labels
-                .iter()
-                .map(|name| shaula_core::github::Label {
-                    name: name.clone(),
-                    label_type: "System".to_string(),
-                })
-                .collect();
-            let listener = observed_context.map(|auth_context| {
-                if let Some(listener) = self.listeners.get(key) {
-                    if listener.matches(&guard, &auth_context) {
-                        return listener.clone();
-                    }
+            let mut draining = Vec::with_capacity(prepared_draining.len());
+            for leg in prepared_draining {
+                if let Some(sup) = self.build_target_leg(key, &spec, &guard, leg).await? {
+                    draining.push(sup);
                 }
-                let listener = Arc::new(FleetListener::new(
-                    ListenerConfig {
-                        fleet_key: key.to_owned(),
-                        guard: guard.clone(),
-                        auth_context,
-                        max_capacity: spec.capacity.max_runners,
-                    },
-                    ListenerDeps {
-                        store: self.lifecycle.clone(),
-                        github: github.clone(),
-                        retained_clients: revision_clients.clone(),
-                        gates: self.gates.clone(),
-                        clock: self.clock.clone(),
-                    },
-                ));
-                self.listeners.insert(key.to_owned(), listener.clone());
-                listener
-            });
-            let supervisor = FleetSupervisor::new(
-                FleetSupervisorDeps {
-                    limits: self.limits.clone(),
-                    store: self.lifecycle.clone(),
-                    handoff: self.store.clone(),
-                    github,
-                    runtime: self.runtime.clone(),
-                },
-                FleetSupervisorConfig {
-                    fleet_key: key.to_string(),
-                    capacity: shaula_core::capacity::CapacityPolicy {
-                        min_runners: spec.capacity.min_runners,
-                        max_runners: spec.capacity.max_runners,
-                    },
-                    work_root: self.work_root.clone(),
-                    operation_timeout: self.operation_timeout,
-                    artifact_root: self.artifact_root.clone(),
-                    apply_intent_sink: Arc::new(LedgerApplyIntentSink {
-                        store: self.lifecycle.clone(),
-                        gates: self.gates.clone(),
-                    }),
-                    labels,
-                    auth_profile_key: exec_profile.clone(),
-                    auth_revision: exec_revision,
-                },
-                identity,
-            )
-            .with_runner_max_lifetime(self.runner_max_lifetime)
-            .with_handoff_github(handoff_github)
-            .with_setup_info_issuer(self.setup_info_issuer.clone())
-            .with_clock(self.clock.clone())
-            .with_handoff_authority(desired)
-            .with_execution_ready(execution_ready)
-            .with_runtime_guard(guard)
-            .with_listener(listener)
-            .with_revision_clients(revision_clients);
+            }
+            let live_leg_targets: BTreeSet<String> = active
+                .iter()
+                .chain(draining.iter())
+                .map(|s| s.target_key())
+                .collect();
+            self.listeners
+                .retain(|(fk, tk), _| fk != key || live_leg_targets.contains(tk));
             self.cache.retain(|k, _| k.fleet != key);
-            self.cache.insert(cache_key.clone(), Arc::new(supervisor));
+            self.cache.insert(
+                cache_key.clone(),
+                Arc::new(MultiTargetSupervisor::new(active, draining)),
+            );
         }
         let supervisor = self.cache[&cache_key].clone();
         diagnostic.0 = None;

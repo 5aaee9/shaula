@@ -2,26 +2,21 @@
 //! derivation (spec 0011 §4.2/§5.1), split from `auth_v2_repo` to keep
 //! files within the 400-line budget (AGENTS.md).
 
-use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter};
+use sea_orm::ActiveValue::Set;
+use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder};
 
-use crate::entities::auth::fleet_auth_contexts;
-use crate::entities::auth::github_auth_revision_bindings;
-
+use crate::entities::auth::{fleet_auth_contexts, github_auth_revision_bindings};
+use crate::entities::fleet::{fleet_auth_handoffs, fleet_revisions};
 use crate::store::{Store, StoreError, StoreResult};
 use shaula_core::github::GitHubTarget;
 
 impl Store {
-    /// Derives the desired Resolved Auth Context JSON for one fleet
-    /// target from the ACTIVE revision read ON the transaction (spec 0011
-    /// §4.2 admission). Unsupported revisions cannot establish authority.
-    /// `Err` distinguishes structural denial (fleet target
-    /// matches no selector) from corruption.
-    pub(crate) async fn auth_desired_context_tx(
+    pub(crate) async fn auth_desired_context_for_target_tx(
         &self,
         tx: &DatabaseTransaction,
         profile_key: &str,
         revision: i64,
-        spec_json: &str,
+        target: &GitHubTarget,
     ) -> StoreResult<String> {
         let Some(revision_row) = self.auth_revision_get_tx(tx, profile_key, revision).await? else {
             return Err(StoreError::Corrupt(format!(
@@ -44,20 +39,10 @@ impl Store {
             .iter()
             .map(binding_from_row)
             .collect::<StoreResult<Vec<_>>>()?;
-        let target = serde_json::from_str::<serde_json::Value>(spec_json)
-            .ok()
-            .and_then(|spec| {
-                serde_json::from_value::<GitHubTarget>(spec["github"]["target"].clone()).ok()
-            })
-            .ok_or_else(|| StoreError::Corrupt("fleet spec has no valid github target".into()))?;
         use shaula_core::auth_context::{resolve_desired_context, DesiredContextResolution};
         let app_id = revision_row.app_id.clone().unwrap_or_default();
-        match resolve_desired_context(profile_key, revision, &app_id, &policy, &bindings, &target) {
+        match resolve_desired_context(profile_key, revision, &app_id, &policy, &bindings, target) {
             DesiredContextResolution::Resolved(mut context) => {
-                // F6/R5: the ACTIVE revision's proven exact-repository
-                // identities carry into FIRST target resolution — a
-                // repository recreated between profile activation and its
-                // first Fleet cannot silently establish a new pin.
                 let json = revision_row
                     .validation_snapshot_json
                     .as_deref()
@@ -116,6 +101,19 @@ impl Store {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) async fn auth_desired_context_tx(
+        &self,
+        tx: &DatabaseTransaction,
+        profile_key: &str,
+        revision: i64,
+        spec_json: &str,
+    ) -> StoreResult<String> {
+        let targets = crate::github_targets_from_spec_json(spec_json)?;
+        self.auth_desired_context_for_target_tx(tx, profile_key, revision, &targets[0])
+            .await
+    }
+
     pub(crate) async fn auth_bindings_get(
         &self,
         key: &str,
@@ -129,10 +127,68 @@ impl Store {
         rows.iter().map(binding_from_row).collect()
     }
 
-    /// Writes the desired Resolved Auth Context inside the fleet mutation
-    /// transaction (spec 0011 §4.2 admission). A structural denial
-    /// resolves to `Err(reason)` so the caller can roll the mutation back
-    /// as a domain 422 — never silently accepted.
+    /// Commits desired handoff + desired Resolved Auth Context for EVERY
+    /// target in `spec_json`, and marks any previously committed target
+    /// removed by an online PUT as `cleanup_only = true`.
+    pub(crate) async fn fleet_targets_auth_commit_tx(
+        &self,
+        tx: &DatabaseTransaction,
+        fleet_key: &str,
+        profile_key: &str,
+        revision: i64,
+        spec_json: &str,
+        now: i64,
+    ) -> StoreResult<Result<(), &'static str>> {
+        let targets = crate::github_targets_from_spec_json(spec_json)?;
+        let mut desired_keys = std::collections::HashSet::with_capacity(targets.len());
+        for target in &targets {
+            let context_json = match self
+                .auth_desired_context_for_target_tx(tx, profile_key, revision, target)
+                .await
+            {
+                Ok(json) => json,
+                Err(StoreError::PolicyDenied { reason }) => return Ok(Err(reason)),
+                Err(e) => return Err(e),
+            };
+            let target_key = target.target_key();
+            desired_keys.insert(target_key.clone());
+            self.handoff_target_set_desired(tx, fleet_key, &target_key, profile_key, revision)
+                .await?;
+            self.fleet_auth_target_context_set_desired_tx(
+                tx,
+                (fleet_key, &target_key),
+                (profile_key, revision),
+                &context_json,
+                now,
+            )
+            .await?;
+        }
+        let existing_handoffs = fleet_auth_handoffs::Entity::find()
+            .filter(fleet_auth_handoffs::Column::FleetKey.eq(fleet_key))
+            .all(tx)
+            .await?;
+        for row in existing_handoffs {
+            if !desired_keys.contains(&row.target_key) {
+                let removed_target = row.target_key.clone();
+                let mut updated: fleet_auth_handoffs::ActiveModel = row.into();
+                updated.cleanup_only = Set(true);
+                fleet_auth_handoffs::Entity::update(updated)
+                    .exec(tx)
+                    .await?;
+                self.fleet_auth_target_context_refresh_fence_tx(
+                    tx,
+                    fleet_key,
+                    &removed_target,
+                    now,
+                )
+                .await?;
+                Self::target_demand_delete_tx(tx, fleet_key, &removed_target, now).await?;
+            }
+        }
+        Ok(Ok(()))
+    }
+
+    #[cfg(test)]
     pub(crate) async fn fleet_auth_context_commit_tx(
         &self,
         tx: &DatabaseTransaction,
@@ -142,24 +198,101 @@ impl Store {
         spec_json: &str,
         now: i64,
     ) -> StoreResult<Result<(), &'static str>> {
-        match self
-            .auth_desired_context_tx(tx, profile_key, revision, spec_json)
-            .await
-        {
-            Ok(context_json) => self
-                .fleet_auth_context_set_desired_tx(
-                    tx,
-                    fleet_key,
-                    profile_key,
-                    revision,
-                    &context_json,
-                    now,
-                )
+        let targets = crate::github_targets_from_spec_json(spec_json)?;
+        for target in &targets {
+            let context_json = match self
+                .auth_desired_context_for_target_tx(tx, profile_key, revision, target)
                 .await
-                .map(|_| Ok(())),
-            Err(StoreError::PolicyDenied { reason }) => Ok(Err(reason)),
-            Err(e) => Err(e),
+            {
+                Ok(json) => json,
+                Err(StoreError::PolicyDenied { reason }) => return Ok(Err(reason)),
+                Err(e) => return Err(e),
+            };
+            let target_key = target.target_key();
+            self.fleet_auth_target_context_set_desired_tx(
+                tx,
+                (fleet_key, &target_key),
+                (profile_key, revision),
+                &context_json,
+                now,
+            )
+            .await?;
         }
+        Ok(Ok(()))
+    }
+
+    /// Retargets one `(fleet_key, target_key)` handoff row and its desired
+    /// Resolved Auth Context during an AuthProfile active-head rotation.
+    pub(crate) async fn retarget_handoff_row_on_rotation_tx(
+        &self,
+        tx: &DatabaseTransaction,
+        handoff: &fleet_auth_handoffs::Model,
+        profile_key: &str,
+        active_revision: i64,
+        now: i64,
+    ) -> StoreResult<()> {
+        self.handoff_target_retarget_desired(
+            tx,
+            &handoff.fleet_key,
+            &handoff.target_key,
+            profile_key,
+            active_revision,
+        )
+        .await?;
+        let Some(latest) = fleet_revisions::Entity::find()
+            .filter(fleet_revisions::Column::FleetKey.eq(&handoff.fleet_key))
+            .order_by_desc(fleet_revisions::Column::Revision)
+            .one(tx)
+            .await?
+        else {
+            return Ok(());
+        };
+        if crate::spec_is_pool(&latest.spec_json) {
+            return Ok(());
+        }
+        let spec_targets = crate::github_targets_from_spec_json(&latest.spec_json)?;
+        let matched_target = if handoff.target_key.is_empty() && spec_targets.len() == 1 {
+            Some(spec_targets[0].clone())
+        } else {
+            spec_targets
+                .into_iter()
+                .find(|t| t.target_key() == handoff.target_key)
+        };
+        let target = match matched_target {
+            Some(t) => t,
+            None => {
+                let Some(ctx_row) =
+                    Self::context_row_on(tx, &handoff.fleet_key, &handoff.target_key).await?
+                else {
+                    return Ok(());
+                };
+                let json = ctx_row
+                    .desired_context_json
+                    .or(ctx_row.observed_context_json);
+                let Some(json) = json else {
+                    return Ok(());
+                };
+                serde_json::from_str::<shaula_core::auth_context::ResolvedAuthContext>(&json)
+                    .map_err(|e| StoreError::Corrupt(format!("context target corrupt: {e}")))?
+                    .target
+            }
+        };
+        let context_json = self
+            .auth_desired_context_for_target_tx(tx, profile_key, active_revision, &target)
+            .await?;
+        let effective_key = if handoff.target_key.is_empty() {
+            target.target_key()
+        } else {
+            handoff.target_key.clone()
+        };
+        self.fleet_auth_target_context_set_desired_tx(
+            tx,
+            (&handoff.fleet_key, &effective_key),
+            (profile_key, active_revision),
+            &context_json,
+            now,
+        )
+        .await
     }
 }
 
@@ -194,12 +327,13 @@ pub(crate) fn binding_from_row(
     })
 }
 
-/// The persisted fleet-context row mapping (entity → port model).
+/// The persisted fleet-context row mapping (entity -> port model).
 pub(crate) fn fleet_auth_context_row(
     row: fleet_auth_contexts::Model,
 ) -> shaula_core::registry::FleetAuthContextRow {
     shaula_core::registry::FleetAuthContextRow {
         fleet_key: row.fleet_key,
+        target_key: row.target_key,
         desired: row.desired_profile_key.zip(row.desired_revision),
         desired_context_json: row.desired_context_json,
         observed: row.observed_profile_key.zip(row.observed_revision),

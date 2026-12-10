@@ -20,6 +20,7 @@ pub(crate) async fn ready() -> TestResult<(crate::Store, SessionEffectContext)> 
         .await?;
     store
         .scale_set_upsert(shaula_core::registry::ScaleSetRow {
+            target_key: String::new(),
             fleet_key: "fleet".into(),
             scale_set_id: Some(1),
             owned_scale_set_id: None,

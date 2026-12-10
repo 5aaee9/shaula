@@ -11,6 +11,7 @@ pub mod gitlab_supervisor;
 pub mod handoff;
 mod iac_metrics;
 pub mod listener;
+pub mod multi_target_supervisor;
 mod pool_create;
 mod pool_driver;
 mod runner_operation;

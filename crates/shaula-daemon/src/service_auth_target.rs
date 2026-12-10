@@ -29,11 +29,13 @@ impl ControlPlane {
                 let policy = revision
                     .target_policy()?
                     .ok_or_else(|| CoreError::internal("active auth policy missing"))?;
-                if !policy.allows(&spec.github.target) {
-                    return Err(CoreError::new(
-                        ReasonCode::AuthTargetDenied,
-                        "auth profile target policy does not cover the fleet target",
-                    ));
+                for target in &spec.github.targets {
+                    if !policy.allows(target) {
+                        return Err(CoreError::new(
+                            ReasonCode::AuthTargetDenied,
+                            "auth profile target policy does not cover the fleet target",
+                        ));
+                    }
                 }
             }
             FleetProviderKind::Forgejo => {

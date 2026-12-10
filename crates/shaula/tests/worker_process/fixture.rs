@@ -78,6 +78,7 @@ impl Fixture {
             control
                 .generation_insert_guarded(
                     GenerationRecord {
+                        target_key: None,
                         id: id.to_string(),
                         fleet_key: "fleet".into(),
                         runner_name: "runner".into(),

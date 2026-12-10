@@ -29,7 +29,7 @@ impl FleetSupervisor {
     /// transition lands in this tick's own retire/counter pass. A failed
     /// inventory read only WARNs: the reconciliation is level-triggered
     /// and retries on the next tick.
-    pub(super) async fn reconcile_generation_readiness(
+    pub(crate) async fn reconcile_generation_readiness(
         &self,
         now: i64,
         epoch: Option<i64>,
@@ -40,10 +40,13 @@ impl FleetSupervisor {
             .await?
             .into_iter()
             .filter(|generation| {
-                matches!(
-                    generation.state,
-                    GenerationState::WaitingOnline | GenerationState::Idle | GenerationState::Busy
-                )
+                self.owns_generation(generation)
+                    && matches!(
+                        generation.state,
+                        GenerationState::WaitingOnline
+                            | GenerationState::Idle
+                            | GenerationState::Busy
+                    )
             })
             .collect();
         if observed.is_empty() {
@@ -54,7 +57,7 @@ impl FleetSupervisor {
         }
         let Some(scale_set_id) = self
             .store
-            .scale_set_get(&self.config.fleet_key)
+            .scale_set_target_get(&self.config.fleet_key, &self.target_key)
             .await?
             .and_then(|s| s.scale_set_id)
         else {

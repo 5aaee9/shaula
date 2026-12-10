@@ -72,7 +72,7 @@ export async function apiAllPages<K extends string, T>(
   const items: T[] = [];
   const seen = new Set<string>();
   const sep = path.includes("?") ? "&" : "?";
-  let url = `${path}${sep}limit=200`;
+  let url = path;
   for (let page = 0; page < 1_000; page += 1) {
     const { data } = await api<Record<K, T[]> & { next_cursor?: string | null }>(url, options);
     if (!Array.isArray(data[field]))

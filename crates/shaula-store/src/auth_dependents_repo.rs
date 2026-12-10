@@ -52,8 +52,9 @@ impl Store {
                 retained_refs: Vec::new(),
             };
             if !fleet.tombstone && latest.auth_desired_profile_key == key {
-                let target = crate::auth_execution_repo::target_from_spec(&latest.spec_json)?;
-                targets.insert(target.clone(), base(target));
+                for target in crate::auth_execution_repo::targets_from_spec(&latest.spec_json)? {
+                    targets.insert(target.clone(), base(target));
+                }
             }
             for execution in self
                 .auth_execution_dependencies_tx(tx, &fleet.key, Some(key))

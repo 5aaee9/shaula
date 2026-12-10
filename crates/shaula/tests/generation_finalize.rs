@@ -18,6 +18,7 @@ use common::*;
 async fn seed_quarantined(store: &impl LifecycleStore, id: &str, digest: &str) {
     store
         .generation_insert(GenerationRecord {
+            target_key: None,
             id: id.into(),
             fleet_key: "f1".into(),
             runner_name: format!("runner-{id}"),
@@ -169,6 +170,7 @@ async fn finalize_rejects_missing_or_non_quarantined() {
     // kill switch for live runners.
     store
         .generation_insert(GenerationRecord {
+            target_key: None,
             id: "gen-idle".into(),
             fleet_key: "f1".into(),
             runner_name: "runner-idle".into(),

@@ -13,6 +13,7 @@ async fn prepared() -> (Arc<MemoryStore>, shaula_core::github::ScaleSetIdentity)
     store.handoffs.lock().await.insert(
         "fleet".into(),
         AuthHandoffRow {
+            target_key: String::new(),
             fleet_key: "fleet".into(),
             desired: desired.clone(),
             observed: None,
@@ -38,6 +39,7 @@ async fn prepared() -> (Arc<MemoryStore>, shaula_core::github::ScaleSetIdentity)
         repository_owner_id: None,
     };
     *store.context.lock().await = Some(FleetAuthContextRow {
+        target_key: String::new(),
         fleet_key: "fleet".into(),
         desired: Some(desired),
         desired_context_json: Some(serde_json::to_string(&context).unwrap()),

@@ -27,6 +27,7 @@ impl FleetSupervisor {
             destroy_backoff: &self.destroy_backoff,
             registrations: GithubRegistrations {
                 fleet_key: &self.config.fleet_key,
+                target_key: &self.target_key,
                 lifecycle: self.store.as_ref(),
                 store: self.handoff.as_ref(),
                 current: (&self.config.auth_profile_key, self.config.auth_revision),
@@ -54,6 +55,9 @@ impl FleetSupervisor {
             .generations_for_fleet(&self.config.fleet_key)
             .await?
         {
+            if !self.owns_generation(&generation) {
+                continue;
+            }
             let selected = match generation.state {
                 G::Retiring | G::DestroyPending | G::Destroying => true,
                 G::CleanupRequired => now.saturating_sub(generation.updated_at) >= CLEANUP_GRACE_MS,
@@ -83,13 +87,16 @@ impl FleetSupervisor {
     }
 
     /// Hard lifetime is independent of demand, listener health and handoff.
-    pub(super) async fn expire_runners(&self, now: i64) -> CoreResult<DestroyTally> {
+    pub(crate) async fn expire_runners(&self, now: i64) -> CoreResult<DestroyTally> {
         let operation = self.runner_operation();
         let mut tally = DestroyTally::default();
         for generation in operation
             .expired(&self.config.fleet_key, now, self.runner_max_lifetime)
             .await?
         {
+            if !self.owns_generation(&generation) {
+                continue;
+            }
             let _permit = crate::diagnostic_capture::acquire_destroy_slot(
                 &self.limits.destroy,
                 self.handoff.as_ref(),

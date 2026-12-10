@@ -16,7 +16,7 @@ use shaula_core::error::CoreResult;
 use shaula_core::ports::{Clock, TemplateRuntimePort};
 use shaula_core::registry::{Actor, ControlPlaneStore, LifecycleStore, Scope};
 use shaula_daemon::effect_gate::FleetEffectGates;
-use shaula_daemon::supervisor::FleetSupervisor;
+use shaula_daemon::multi_target_supervisor::MultiTargetSupervisor;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct PoolCacheKey {
@@ -47,12 +47,12 @@ pub struct SupervisorWiring {
     /// Cached supervisors keyed by (fleet, phase, desired revision, auth
     /// revision): a credential rotation, fleet replacement or phase
     /// change rebuilds the client.
-    cache: HashMap<supervisor::SupervisorCacheKey, Arc<FleetSupervisor>>,
+    cache: HashMap<supervisor::SupervisorCacheKey, Arc<MultiTargetSupervisor>>,
     forgejo_cache:
         HashMap<PoolCacheKey, Arc<shaula_daemon::forgejo_supervisor::ForgejoPoolSupervisor>>,
     gitlab_cache:
         HashMap<PoolCacheKey, Arc<shaula_daemon::gitlab_supervisor::GitlabPoolSupervisor>>,
-    listeners: HashMap<String, Arc<shaula_daemon::listener::FleetListener>>,
+    listeners: HashMap<(String, String), Arc<shaula_daemon::listener::FleetListener>>,
     tasks: shaula_daemon::fleet_tasks::FleetTasks,
     auth_workers: shaula_daemon::auth_validation::AuthWorkerScheduler,
     /// Transport seam for the auth worker (G1): production wiring pins
@@ -229,9 +229,9 @@ impl SupervisorWiring {
             }
             match self.supervisor_for(&key, revision, &phase).await {
                 Ok(Some(supervisor)) => {
-                    let listener_key = format!("listener/{key}");
-                    if !self.tasks.contains(&listener_key) {
-                        if let Some(listener) = supervisor.listener() {
+                    for (target_key, listener) in supervisor.listeners() {
+                        let listener_key = format!("listener/{key}/{target_key}");
+                        if !self.tasks.contains(&listener_key) {
                             self.tasks
                                 .spawn(listener_key, async move { listener.poll_once().await });
                         }
@@ -254,7 +254,8 @@ impl SupervisorWiring {
             .retain(|k, _| live_keys.contains(&k.fleet));
         self.gitlab_cache
             .retain(|k, _| live_keys.contains(&k.fleet));
-        self.listeners.retain(|key, _| live_keys.contains(key));
+        self.listeners
+            .retain(|(fleet_key, _), _| live_keys.contains(fleet_key));
         Ok(())
     }
 }

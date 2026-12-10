@@ -17,17 +17,20 @@ impl ControlPlane {
         let Some(fleet) = self.store.fleet_get(key).await? else {
             return Ok(Err(MutationError::NotFound));
         };
-        let handoff = self.store.handoff_get(key).await?;
+        let mut handoffs = self.store.handoff_list(key).await?;
+        if handoffs.is_empty() {
+            if let Some(single) = self.store.handoff_get(key).await? {
+                handoffs.push(single);
+            }
+        }
         let demand = self.store.demand_get(key).await?;
         let (effective, occupancy) = self.store.capacity_counters(key).await?;
-        // Read the pinned capacity policy from the latest revision so the
-        // status target uses the contract formula min(max, min+demand).
         let latest = self.store.fleet_revision_latest(key).await?;
         let spec = latest
             .as_ref()
             .and_then(|r| serde_json::from_str::<FleetSpec>(&r.spec_json).ok());
         let pool = spec.as_ref().is_some_and(|spec| spec.kind.is_pool());
-        let capacity_policy = spec.map(|spec| spec.capacity);
+        let capacity_policy = spec.as_ref().map(|spec| spec.capacity);
 
         let assigned_demand = demand.unwrap_or(0);
         let capacity_target = match &capacity_policy {
@@ -37,38 +40,14 @@ impl ControlPlane {
                     total_assigned_jobs: assigned_demand,
                 },
             ),
-            // Unknown spec (mid-admission): occupancy is the conservative
-            // observable target.
             None => occupancy,
         };
-        let auth_context = self.store.fleet_auth_context_get(key).await?.map(|c| {
-            let route = |json: &Option<String>, reference: &Option<(String, i64)>| {
-                let context: shaula_core::auth_context::ResolvedAuthContext = serde_json::from_str(json.as_deref()?).ok()?;
-                if reference.as_ref() != Some(&(context.profile_key.clone(), context.revision)) {
-                    return None;
-                }
-                Some(serde_json::json!({
-                    "profileKey": context.profile_key, "revision": context.revision,
-                    "githubHost": context.github_host, "appId": context.app_id,
-                    "account": { "login": context.login, "id": context.account_id, "kind": context.account_kind },
-                    "installationId": context.installation_id, "target": context.target,
-                    "organizationId": context.organization_id, "repositoryId": context.repository_id,
-                    "repositoryOwnerId": context.repository_owner_id,
-                }))
-            };
-            let desired_route = route(&c.desired_context_json, &c.desired);
-            let observed_route = route(&c.observed_context_json, &c.observed);
-            let route_missing = c.desired.is_some() && desired_route.is_none()
-                || c.observed.is_some() && observed_route.is_none();
-            shaula_core::registry::AuthContextSummary {
-                desired: c.desired,
-                observed: c.observed,
-                state: if route_missing && c.state != "Blocked" { "Unknown".into() } else { c.state },
-                reason: c.reason.or_else(|| route_missing.then(|| "AuthContextUnavailable".into())),
-                desired_route,
-                observed_route,
+        let mut contexts = self.store.fleet_auth_context_list(key).await?;
+        if contexts.is_empty() {
+            if let Some(single) = self.store.fleet_auth_context_get(key).await? {
+                contexts.push(single);
             }
-        });
+        }
         let auth = if pool {
             latest.map(|row| AuthRolloutSummary {
                 observed: (fleet.phase == "Ready"
@@ -79,12 +58,7 @@ impl ControlPlane {
                 context: None,
             })
         } else {
-            handoff.map(|h| AuthRolloutSummary {
-                desired: h.desired.clone(),
-                observed: h.observed.clone(),
-                handoff_state: h.state,
-                context: auth_context,
-            })
+            summarize_github_auth_rollout(&handoffs, &contexts, spec.as_ref())
         };
         let auth_observed_matches = auth
             .as_ref()
@@ -259,4 +233,134 @@ impl ControlPlane {
         }
         Ok(Ok(accepted))
     }
+}
+
+fn summarize_github_auth_rollout(
+    handoffs: &[shaula_core::registry::AuthHandoffRow],
+    contexts: &[shaula_core::registry::FleetAuthContextRow],
+    spec: Option<&FleetSpec>,
+) -> Option<AuthRolloutSummary> {
+    let active_keys: Option<std::collections::BTreeSet<String>> = spec.map(|s| {
+        s.github
+            .targets
+            .iter()
+            .map(shaula_core::github::GitHubTarget::target_key)
+            .collect()
+    });
+    let selected: Vec<&shaula_core::registry::AuthHandoffRow> = {
+        let non_cleanup: Vec<_> = handoffs
+            .iter()
+            .filter(|h| {
+                !h.cleanup_only
+                    && active_keys
+                        .as_ref()
+                        .is_none_or(|keys| h.target_key.is_empty() || keys.contains(&h.target_key))
+            })
+            .collect();
+        if non_cleanup.is_empty() {
+            handoffs.iter().collect()
+        } else {
+            non_cleanup
+        }
+    };
+    let first = *selected.first()?;
+    let desired = first.desired.clone();
+    let expected_targets = active_keys
+        .as_ref()
+        .map_or(selected.len(), |k| k.len().max(1));
+    let any_blocked = selected.iter().any(|h| h.state == "Blocked");
+    let all_observed = selected.len() >= expected_targets
+        && selected
+            .iter()
+            .all(|h| h.state == "Observed" && h.observed.as_ref() == Some(&desired));
+    let handoff_state = if any_blocked {
+        "Blocked".into()
+    } else if all_observed {
+        "Observed".into()
+    } else {
+        "Pending".into()
+    };
+    let observed = if all_observed {
+        Some(desired.clone())
+    } else if selected.len() == 1 {
+        first.observed.clone()
+    } else {
+        let common = first.observed.clone();
+        common.filter(|c| selected.iter().all(|h| h.observed.as_ref() == Some(c)))
+    };
+    let active_contexts: Vec<_> = contexts
+        .iter()
+        .filter(|c| {
+            active_keys
+                .as_ref()
+                .is_none_or(|keys| c.target_key.is_empty() || keys.contains(&c.target_key))
+        })
+        .collect();
+    let context = summarize_auth_contexts(&active_contexts, expected_targets);
+    Some(AuthRolloutSummary {
+        desired,
+        observed,
+        handoff_state,
+        context,
+    })
+}
+
+fn summarize_auth_contexts(
+    contexts: &[&shaula_core::registry::FleetAuthContextRow],
+    expected_targets: usize,
+) -> Option<shaula_core::registry::AuthContextSummary> {
+    let chosen = contexts
+        .iter()
+        .find(|c| c.state == "Blocked")
+        .or_else(|| contexts.iter().find(|c| c.state != "Observed"))
+        .or_else(|| contexts.first())
+        .copied()?;
+    let route = |json: &Option<String>, reference: &Option<(String, i64)>| {
+        let ctx: shaula_core::auth_context::ResolvedAuthContext =
+            serde_json::from_str(json.as_deref()?).ok()?;
+        if reference.as_ref() != Some(&(ctx.profile_key.clone(), ctx.revision)) {
+            return None;
+        }
+        Some(serde_json::json!({
+            "profileKey": ctx.profile_key, "revision": ctx.revision,
+            "githubHost": ctx.github_host, "appId": ctx.app_id,
+            "account": { "login": ctx.login, "id": ctx.account_id, "kind": ctx.account_kind },
+            "installationId": ctx.installation_id, "target": ctx.target,
+            "organizationId": ctx.organization_id, "repositoryId": ctx.repository_id,
+            "repositoryOwnerId": ctx.repository_owner_id,
+        }))
+    };
+    let desired_route = route(&chosen.desired_context_json, &chosen.desired);
+    let observed_route = route(&chosen.observed_context_json, &chosen.observed);
+    let route_missing = chosen.desired.is_some() && desired_route.is_none()
+        || chosen.observed.is_some() && observed_route.is_none();
+    let all_ctx_observed = contexts.len() >= expected_targets
+        && contexts
+            .iter()
+            .all(|c| c.state == "Observed" && c.observed == c.desired && c.desired.is_some());
+    let state = if contexts.iter().any(|c| c.state == "Blocked") {
+        "Blocked".into()
+    } else if route_missing {
+        "Unknown".into()
+    } else if all_ctx_observed {
+        "Observed".into()
+    } else {
+        "Pending".into()
+    };
+    let observed = if all_ctx_observed || contexts.len() == 1 {
+        chosen.observed.clone()
+    } else {
+        None
+    };
+    Some(shaula_core::registry::AuthContextSummary {
+        desired: chosen.desired.clone(),
+        observed,
+        state,
+        reason: chosen
+            .reason
+            .clone()
+            .or_else(|| route_missing.then(|| "AuthContextUnavailable".into())),
+        desired_route,
+        observed_route,
+    })
 }

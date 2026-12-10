@@ -48,6 +48,7 @@ impl Fixture {
         let lifecycle: &dyn LifecycleStore = self.store.as_ref();
         lifecycle
             .generation_insert(GenerationRecord {
+                target_key: None,
                 id: GENERATION.into(),
                 fleet_key: FLEET.into(),
                 runner_name: RUNNER_NAME.into(),

@@ -197,6 +197,7 @@ async fn occupied_follower_upgrades_at_once_and_keeps_live_pins() {
     let now = 1_800_000_002_500i64;
     control_plane
         .generation_insert(GenerationRecord {
+            target_key: None,
             id: "gen-occupied".into(),
             fleet_key: "linux-x64".into(),
             runner_name: "runner-occupied".into(),

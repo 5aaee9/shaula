@@ -1,4 +1,4 @@
-import { targetName, type AuthResource, type FleetSpec } from "./types";
+import { githubTargets, targetName, type AuthResource, type FleetSpec } from "./types";
 import type { ProfileChoices } from "./profile-choice";
 
 export type RunnerBackend = "github" | "forgejo" | "gitlab";
@@ -48,7 +48,7 @@ export function gitlabTargetName(target: GitlabTarget): string {
 export function fleetTargetName(spec: FleetSpec): string {
   if (spec.kind === "forgejo") return forgejoTargetName(spec.forgejo);
   if (spec.kind === "gitlab") return gitlabTargetName(spec.gitlab);
-  return targetName(spec.github.target);
+  return githubTargets(spec.github).map(targetName).join(", ");
 }
 
 export function authKindLabel(kind: string | null): string {

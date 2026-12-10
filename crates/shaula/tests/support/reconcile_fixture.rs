@@ -223,6 +223,7 @@ pub async fn seed_failed_create(
     let head = control.fleet_get("f1").await?.ok_or("fleet missing")?;
     let guard = shaula_core::registry::FleetRuntimeGuard::from(&head);
     let record = GenerationRecord {
+        target_key: None,
         id: id_str.clone(),
         fleet_key: "f1".into(),
         runner_name: format!("runner-{id_str}"),

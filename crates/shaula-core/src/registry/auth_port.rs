@@ -177,6 +177,7 @@ pub struct AuthHandoffExpectation {
 #[derive(Debug, Clone)]
 pub struct AuthHandoffRow {
     pub fleet_key: String,
+    pub target_key: String,
     pub desired: (String, i64),
     pub observed: Option<(String, i64)>,
     pub state: String,
@@ -185,12 +186,13 @@ pub struct AuthHandoffRow {
     pub retry_at: Option<i64>,
 }
 
-/// Desired/observed exact Resolved Auth Context of one fleet (spec 0011
-/// §5.2). The JSON payloads are non-secret route metadata; both carry the
-/// full ref tuple so a ref match with a drifted context stays detectable.
+/// Desired/observed exact Resolved Auth Context of one fleet target (spec
+/// 0011 §5.2). The JSON payloads are non-secret route metadata; both carry
+/// the full ref tuple so a ref match with a drifted context stays detectable.
 #[derive(Debug, Clone)]
 pub struct FleetAuthContextRow {
     pub fleet_key: String,
+    pub target_key: String,
     pub desired: Option<(String, i64)>,
     pub desired_context_json: Option<String>,
     pub observed: Option<(String, i64)>,

@@ -204,6 +204,7 @@ async fn serve_restart_fences_a_pre_registration_crash_by_exact_containment() ->
     let workspace = data.join("runners").join(id.to_string());
     std::fs::create_dir_all(&workspace)?;
     let record = GenerationRecord {
+        target_key: None,
         id: id.to_string(),
         fleet_key: "crashed".into(),
         runner_name: "runner".into(),

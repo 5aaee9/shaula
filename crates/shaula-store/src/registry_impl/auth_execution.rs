@@ -37,6 +37,18 @@ impl shaula_core::registry::AuthExecutionStore for SqliteControlPlane {
             .await
             .map_err(core_err)
     }
+    async fn auth_target_execution_context_get(
+        &self,
+        fleet_key: &str,
+        target_key: &str,
+        key: &str,
+        revision: i64,
+    ) -> CoreResult<Option<shaula_core::auth_context::ResolvedAuthContext>> {
+        self.store
+            .auth_target_execution_context_get(fleet_key, target_key, key, revision)
+            .await
+            .map_err(core_err)
+    }
     async fn auth_generation_ref(&self, generation_id: &str) -> CoreResult<Option<(String, i64)>> {
         self.store
             .auth_generation_ref(generation_id)

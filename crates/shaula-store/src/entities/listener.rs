@@ -10,6 +10,8 @@ pub mod listener_messages {
         #[sea_orm(primary_key, auto_increment = false)]
         pub fleet_key: String,
         #[sea_orm(primary_key, auto_increment = false)]
+        pub target_key: String,
+        #[sea_orm(primary_key, auto_increment = false)]
         pub epoch: i64,
         #[sea_orm(primary_key, auto_increment = false)]
         pub message_id: i64,
@@ -40,6 +42,8 @@ pub mod listener_acquisitions {
     pub struct Model {
         #[sea_orm(primary_key, auto_increment = false)]
         pub fleet_key: String,
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub target_key: String,
         #[sea_orm(primary_key, auto_increment = false)]
         pub epoch: i64,
         pub message_id: i64,

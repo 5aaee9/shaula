@@ -174,6 +174,7 @@ async fn changing_template_inputs_requires_zero_occupancy() {
     // the original template_inputs object.
     control_plane
         .generation_insert(GenerationRecord {
+            target_key: None,
             id: "parameterized-generation".into(),
             fleet_key: "parameterized".into(),
             runner_name: "runner".into(),

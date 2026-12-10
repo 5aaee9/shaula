@@ -59,6 +59,10 @@ impl FleetListener {
         self.config.guard == *guard && self.config.auth_context == *context
     }
 
+    pub fn target_key(&self) -> String {
+        self.config.auth_context.target.target_key()
+    }
+
     fn context(&self, epoch: i64) -> SessionEffectContext {
         SessionEffectContext {
             guard: self.config.guard.clone(),

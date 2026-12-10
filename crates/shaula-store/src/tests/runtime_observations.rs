@@ -27,6 +27,7 @@ async fn setup() -> TestResult<(crate::Store, FleetObservation)> {
     Ok((
         store,
         FleetObservation {
+            target_epochs: Vec::new(),
             guard,
             session_epoch: Some(1),
             phase: FleetObservationPhase::Reconciling,

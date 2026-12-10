@@ -10,6 +10,7 @@ pub mod runner_generations {
         #[sea_orm(primary_key, auto_increment = false)]
         pub id: String,
         pub fleet_key: String,
+        pub target_key: Option<String>,
         pub runner_name: String,
         pub generation_name: String,
         pub fleet_revision: i64,
@@ -96,6 +97,8 @@ pub mod fleet_sessions {
     pub struct Model {
         #[sea_orm(primary_key, auto_increment = false)]
         pub fleet_key: String,
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub target_key: String,
         pub session_id: String,
         pub epoch: i64,
         pub scale_set_id: i64,
@@ -129,6 +132,26 @@ pub mod fleet_demand {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
+pub mod fleet_target_demand {
+    use sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "fleet_target_demand")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub fleet_key: String,
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub target_key: String,
+        pub total_assigned_jobs: i64,
+        pub updated_at: i64,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
 pub mod scale_set_state {
     use sea_orm::entity::prelude::*;
 
@@ -137,6 +160,8 @@ pub mod scale_set_state {
     pub struct Model {
         #[sea_orm(primary_key, auto_increment = false)]
         pub fleet_key: String,
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub target_key: String,
         pub scale_set_id: Option<i64>,
         pub owned_scale_set_id: Option<i64>,
         pub name: String,

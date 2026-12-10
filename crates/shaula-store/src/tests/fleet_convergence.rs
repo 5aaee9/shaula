@@ -51,6 +51,7 @@ async fn ready_fleet_converges_only_when_effective_and_occupied_capacity_match_t
         for (index, state) in states.into_iter().enumerate() {
             store
                 .generation_insert(GenerationRecord {
+                    target_key: None,
                     id: format!("generation-{index}"),
                     fleet_key: "fleet".into(),
                     runner_name: format!("runner-{index}"),

@@ -25,7 +25,8 @@ export interface TemplatePoolSpec {
 export interface GitHubFleetSpec extends FleetPlacement {
   kind?: "github";
   github: {
-    target: GitHubTarget;
+    target?: GitHubTarget;
+    targets?: GitHubTarget[];
     auth_profile_ref: string;
     scale_set_name: string;
     runner_group: string;
@@ -298,4 +299,14 @@ export interface Change {
 export type ChangeRef = { id: string; resource: string; type: "fleet" | "profile" };
 export function targetName(target: GitHubTarget) {
   return target.kind === "repository" ? `${target.owner}/${target.repository}` : target.owner;
+}
+export function githubTargets(github: GitHubFleetSpec["github"]): GitHubTarget[] {
+  if (github.targets?.length) return github.targets;
+  return github.target ? [github.target] : [];
+}
+export function githubTargetKey(target: GitHubTarget): string {
+  const owner = target.owner.trim().toLowerCase();
+  return target.kind === "repository"
+    ? `repository:${owner}/${target.repository.trim().toLowerCase()}`
+    : `organization:${owner}`;
 }

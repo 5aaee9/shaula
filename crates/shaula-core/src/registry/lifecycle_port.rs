@@ -72,7 +72,75 @@ pub trait LifecycleStore:
         now: i64,
     ) -> CoreResult<()>;
 
+    async fn session_target_epoch(
+        &self,
+        fleet_key: &str,
+        _target_key: &str,
+    ) -> CoreResult<Option<i64>> {
+        self.session_epoch(fleet_key).await
+    }
+    async fn session_target_close_authorize(
+        &self,
+        fleet_key: &str,
+        _target_key: &str,
+        guard: &super::FleetRuntimeGuard,
+    ) -> CoreResult<bool> {
+        self.session_close_authorize(fleet_key, guard).await
+    }
+    async fn session_target_get(
+        &self,
+        fleet_key: &str,
+        _target_key: &str,
+    ) -> CoreResult<Option<super::PersistedSession>> {
+        self.session_get(fleet_key).await
+    }
+    async fn session_list(
+        &self,
+        fleet_key: &str,
+    ) -> CoreResult<Vec<(String, super::PersistedSession)>> {
+        Ok(self
+            .session_get(fleet_key)
+            .await?
+            .map(|s| (s.auth_context.target.target_key(), s))
+            .into_iter()
+            .collect())
+    }
+    async fn session_target_clear(
+        &self,
+        fleet_key: &str,
+        _target_key: &str,
+        expected_epoch: i64,
+        now: i64,
+    ) -> CoreResult<bool> {
+        self.session_clear(fleet_key, expected_epoch, now).await
+    }
+    async fn target_demand_get(
+        &self,
+        _fleet_key: &str,
+        _target_key: &str,
+    ) -> CoreResult<crate::capacity::AssignedDemand> {
+        Ok(crate::capacity::AssignedDemand::default())
+    }
+    async fn target_demand_clear(
+        &self,
+        _fleet_key: &str,
+        _target_key: &str,
+        _now: i64,
+    ) -> CoreResult<()> {
+        Ok(())
+    }
+
     async fn scale_set_get(&self, fleet_key: &str) -> CoreResult<Option<ScaleSetRow>>;
+    async fn scale_set_target_get(
+        &self,
+        fleet_key: &str,
+        _target_key: &str,
+    ) -> CoreResult<Option<ScaleSetRow>> {
+        self.scale_set_get(fleet_key).await
+    }
+    async fn scale_set_list(&self, fleet_key: &str) -> CoreResult<Vec<ScaleSetRow>> {
+        Ok(self.scale_set_get(fleet_key).await?.into_iter().collect())
+    }
     async fn scale_set_upsert(&self, row: ScaleSetRow) -> CoreResult<()>;
 
     async fn generation_insert(&self, record: GenerationRecord) -> CoreResult<()>;
@@ -255,6 +323,7 @@ pub type FleetHeadGuard = (i64, bool);
 #[derive(Debug, Clone)]
 pub struct ScaleSetRow {
     pub fleet_key: String,
+    pub target_key: String,
     pub scale_set_id: Option<i64>,
     /// Read-only proof managed by the store from successful adoption. A
     /// candidate ID alone never authorizes changing the remote scale set.
@@ -283,6 +352,7 @@ pub struct OperationRow {
 pub struct GenerationRecord {
     pub id: String,
     pub fleet_key: String,
+    pub target_key: Option<String>,
     pub runner_name: String,
     pub generation_name: String,
     pub fleet_revision: i64,

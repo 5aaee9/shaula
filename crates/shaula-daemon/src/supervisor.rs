@@ -11,33 +11,53 @@ use shaula_core::ports::{GitHubAccessPort, LookupOutcome, TemplateRuntimePort};
 use shaula_core::registry::LifecycleStore;
 
 pub struct FleetSupervisor {
-    diagnostics: Option<shaula_core::diagnostics::Observer>,
+    pub(crate) diagnostics: Option<shaula_core::diagnostics::Observer>,
     runner_max_lifetime: std::time::Duration,
     clock: Option<Arc<dyn shaula_core::ports::Clock>>,
     limits: LifecycleLimits,
-    store: Arc<dyn LifecycleStore>,
+    pub(crate) store: Arc<dyn LifecycleStore>,
     github: Arc<dyn GitHubAccessPort>,
     handoff_github: Arc<dyn GitHubAccessPort>,
     handoff_authority: (String, i64),
     execution_ready: bool,
     revision_clients: std::collections::HashMap<(String, i64), Arc<dyn GitHubAccessPort>>,
     runtime: Arc<dyn TemplateRuntimePort>,
-    handoff: Arc<dyn shaula_core::registry::ControlPlaneStore>,
-    config: FleetSupervisorConfig,
+    pub(crate) handoff: Arc<dyn shaula_core::registry::ControlPlaneStore>,
+    pub(crate) config: FleetSupervisorConfig,
     identity: shaula_core::github::ScaleSetIdentity,
-    runtime_guard: Option<shaula_core::registry::FleetRuntimeGuard>,
-    listener: Option<Arc<crate::listener::FleetListener>>,
+    pub(crate) target_key: String,
+    is_primary_target: bool,
+    pub(crate) runtime_guard: Option<shaula_core::registry::FleetRuntimeGuard>,
+    pub(crate) listener: Option<Arc<crate::listener::FleetListener>>,
     setup_info_issuer: Option<Arc<dyn shaula_core::setup_info::SetupInfoIssuer>>,
     destroy_backoff: crate::runner_operation::DestroyBackoff,
 }
 
 impl FleetSupervisor {
+    pub fn target(&self) -> &shaula_core::github::GitHubTarget {
+        &self.identity.target
+    }
+
+    pub fn target_key(&self) -> String {
+        self.target_key.clone()
+    }
+
+    pub(crate) fn owns_generation(
+        &self,
+        generation: &shaula_core::registry::GenerationRecord,
+    ) -> bool {
+        match generation.target_key.as_deref() {
+            Some(key) if !key.is_empty() => key == self.target_key,
+            _ => self.is_primary_target,
+        }
+    }
+
     /// One level-triggered reconcile pass.
     pub async fn tick(&self, now: i64) -> CoreResult<ReconcileReport> {
         let mut diagnostic = self.diagnostics.as_ref().and_then(|o| o.begin(now));
         let epoch = self
             .store
-            .session_get(&self.config.fleet_key)
+            .session_target_get(&self.config.fleet_key, &self.target_key())
             .await?
             .map(|s| s.epoch);
         let result = self.reconcile(now, epoch, &mut diagnostic).await;
@@ -88,4 +108,4 @@ pub(crate) use ownership_outcome::OwnershipOutcome;
 mod config_impl;
 
 #[path = "supervisor_reconcile.rs"]
-mod reconcile_impl;
+pub(crate) mod reconcile_impl;

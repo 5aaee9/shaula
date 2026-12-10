@@ -76,7 +76,7 @@ impl FleetListener {
         let expected_epoch = self
             .deps
             .store
-            .session_epoch(&self.config.fleet_key)
+            .session_target_epoch(&self.config.fleet_key, &self.target_key())
             .await?;
         let owner = format!(
             "shaula-{}-{}",
@@ -171,7 +171,12 @@ impl FleetListener {
 
     async fn clear_session_locked(&self, replace: bool) -> CoreResult<bool> {
         self.state.lock().await.enabled = false;
-        let stored = self.deps.store.session_get(&self.config.fleet_key).await?;
+        let target_key = self.target_key();
+        let stored = self
+            .deps
+            .store
+            .session_target_get(&self.config.fleet_key, &target_key)
+            .await?;
         let remembered = self.state.lock().await.session.clone();
         // A retired listener may only close its own remembered handle. A
         // current reconciler may replace a persisted predecessor on restart.
@@ -181,7 +186,11 @@ impl FleetListener {
             && self
                 .deps
                 .store
-                .session_close_authorize(&self.config.fleet_key, &self.config.guard)
+                .session_target_close_authorize(
+                    &self.config.fleet_key,
+                    &target_key,
+                    &self.config.guard,
+                )
                 .await?
         {
             stored
@@ -219,8 +228,9 @@ impl FleetListener {
         }
         self.deps
             .store
-            .session_clear(
+            .session_target_clear(
                 &self.config.fleet_key,
+                &target_key,
                 session.epoch,
                 self.deps.clock.now_unix_ms(),
             )
@@ -258,6 +268,7 @@ impl FleetListener {
                 &FleetObservation {
                     guard: self.config.guard.clone(),
                     session_epoch: Some(epoch),
+                    target_epochs: vec![(self.target_key(), Some(epoch))],
                     phase: FleetObservationPhase::Degraded,
                     reason: Some(reason),
                 },

@@ -210,7 +210,11 @@ fn auth_refs(key: &str, now: i64) -> Vec<SelectStatement> {
                 same(
                     fleet_sessions::Column::FleetKey,
                     session_auth::Column::FleetKey,
-                ),
+                )
+                .and(same(
+                    fleet_sessions::Column::TargetKey,
+                    session_auth::Column::TargetKey,
+                )),
             )
             .and_where(col(session_auth::Column::ProfileKey).eq(key))
             .to_owned(),
@@ -218,6 +222,10 @@ fn auth_refs(key: &str, now: i64) -> Vec<SelectStatement> {
             .inner_join(
                 acquisitions::Entity,
                 same(acquisitions::Column::FleetKey, messages::Column::FleetKey)
+                    .and(same(
+                        acquisitions::Column::TargetKey,
+                        messages::Column::TargetKey,
+                    ))
                     .and(same(acquisitions::Column::Epoch, messages::Column::Epoch))
                     .and(same(
                         acquisitions::Column::MessageId,

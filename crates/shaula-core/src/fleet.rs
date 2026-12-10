@@ -45,15 +45,86 @@ pub struct FleetSpec {
     pub template_inputs: serde_json::Map<String, serde_json::Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct FleetGithubSection {
-    pub target: GitHubTarget,
+    pub targets: Vec<GitHubTarget>,
     pub auth_profile_ref: String,
     pub scale_set_name: String,
     pub runner_group: String,
-    #[serde(default)]
     pub labels: Vec<String>,
+}
+
+impl FleetGithubSection {
+    pub fn targets(&self) -> &[GitHubTarget] {
+        &self.targets
+    }
+
+    pub fn primary_target(&self) -> Option<&GitHubTarget> {
+        self.targets.first()
+    }
+}
+
+impl Serialize for FleetGithubSection {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let mut state = serializer.serialize_struct("FleetGithubSection", 5)?;
+        if self.targets.len() == 1 {
+            state.serialize_field("target", &self.targets[0])?;
+        } else {
+            state.serialize_field("targets", &self.targets)?;
+        }
+        state.serialize_field("auth_profile_ref", &self.auth_profile_ref)?;
+        state.serialize_field("scale_set_name", &self.scale_set_name)?;
+        state.serialize_field("runner_group", &self.runner_group)?;
+        state.serialize_field("labels", &self.labels)?;
+        state.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for FleetGithubSection {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Raw {
+            #[serde(default)]
+            target: Option<GitHubTarget>,
+            #[serde(default)]
+            targets: Option<Vec<GitHubTarget>>,
+            auth_profile_ref: String,
+            scale_set_name: String,
+            runner_group: String,
+            #[serde(default)]
+            labels: Vec<String>,
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        let targets = match (raw.target, raw.targets) {
+            (Some(_), Some(_)) => {
+                return Err(serde::de::Error::custom(
+                    "specify either `target` or `targets`, not both",
+                ));
+            }
+            (Some(target), None) => vec![target],
+            (None, Some(targets)) => targets,
+            (None, None) => {
+                return Err(serde::de::Error::custom(
+                    "missing field `target` or `targets`",
+                ));
+            }
+        };
+        Ok(Self {
+            targets,
+            auth_profile_ref: raw.auth_profile_ref,
+            scale_set_name: raw.scale_set_name,
+            runner_group: raw.runner_group,
+            labels: raw.labels,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -92,20 +163,6 @@ impl FleetSpec {
                 .gitlab
                 .as_ref()
                 .map_or("", |gitlab| gitlab.auth_profile_ref.as_str()),
-        }
-    }
-}
-
-impl Default for FleetGithubSection {
-    fn default() -> Self {
-        Self {
-            target: GitHubTarget::Organization {
-                owner: String::new(),
-            },
-            auth_profile_ref: String::new(),
-            scale_set_name: String::new(),
-            runner_group: String::new(),
-            labels: Vec::new(),
         }
     }
 }

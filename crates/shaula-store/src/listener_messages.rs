@@ -1,13 +1,13 @@
 //! Atomic message facts and acknowledged checkpoints; no network calls.
 use sea_orm::{
-    sea_query::{Alias, Expr, Func, OnConflict},
+    sea_query::{Alias, Expr, Func},
     ActiveValue::Set,
     ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use shaula_core::ports::PollMessage;
 use shaula_core::registry::{IngestedMessage, SessionEffectContext};
 
-use crate::entities::lifecycle::{fleet_demand, fleet_sessions};
+use crate::entities::lifecycle::fleet_sessions;
 use crate::entities::listener::{
     listener_acquisitions as acquisitions, listener_messages as messages,
 };
@@ -16,6 +16,14 @@ use crate::{Store, StoreError, StoreResult};
 
 #[path = "listener_digest.rs"]
 mod digest;
+
+fn target_key_candidates(target_key: &str) -> Vec<&str> {
+    if target_key.is_empty() {
+        vec![""]
+    } else {
+        vec![target_key, ""]
+    }
+}
 
 impl Store {
     pub(crate) async fn listener_context_current_tx(
@@ -53,6 +61,7 @@ impl Store {
                 "invalid listener message statistics or ID".into(),
             ));
         }
+        let target_key = context.auth_context.target.target_key();
         let digest = digest::current(message)?;
         if let Some(row) = self
             .listener_message_tx(&tx, fleet, context, message.message_id)
@@ -74,14 +83,13 @@ impl Store {
                 ));
             }
             if version == 1 {
-                // Only a real, currently authorized re-delivery can supply the
-                // metadata omitted by the old adapter. Freeze it exactly once.
                 self.jobs_ingest_tx(&tx, fleet, context, message, now)
                     .await?;
                 messages::Entity::update_many()
                     .col_expr(messages::Column::PayloadDigest, Expr::value(digest.clone()))
                     .col_expr(messages::Column::PayloadDigestVersion, Expr::value(2))
                     .filter(messages::Column::FleetKey.eq(fleet))
+                    .filter(messages::Column::TargetKey.eq(&row.target_key))
                     .filter(messages::Column::Epoch.eq(context.epoch))
                     .filter(messages::Column::MessageId.eq(message.message_id))
                     .filter(messages::Column::PayloadDigestVersion.eq(1))
@@ -89,7 +97,14 @@ impl Store {
                     .await?;
             }
             let result = self
-                .listener_message_view_tx(&tx, fleet, context.epoch, row.message_id, row.acked != 0)
+                .listener_message_view_tx(
+                    &tx,
+                    fleet,
+                    &row.target_key,
+                    context.epoch,
+                    row.message_id,
+                    row.acked != 0,
+                )
                 .await?;
             tx.commit().await?;
             return Ok(Some(result));
@@ -98,6 +113,7 @@ impl Store {
             .select_only()
             .expr(col(messages::Column::MessageId).max())
             .filter(messages::Column::FleetKey.eq(fleet))
+            .filter(messages::Column::TargetKey.is_in(target_key_candidates(&target_key)))
             .filter(messages::Column::Epoch.eq(context.epoch))
             .into_tuple::<Option<i64>>()
             .one(&tx)
@@ -112,6 +128,7 @@ impl Store {
             .map_err(|_| StoreError::Corrupt("listener context cannot be encoded".into()))?;
         messages::Entity::insert(messages::ActiveModel {
             fleet_key: Set(fleet.to_owned()),
+            target_key: Set(target_key.clone()),
             epoch: Set(context.epoch),
             message_id: Set(message.message_id),
             payload_digest: Set(digest),
@@ -128,22 +145,15 @@ impl Store {
         })
         .exec_without_returning(&tx)
         .await?;
-        fleet_demand::Entity::insert(fleet_demand::ActiveModel {
-            fleet_key: Set(fleet.to_owned()),
-            total_assigned_jobs: Set(message.statistics.total_assigned_jobs),
-            updated_at: Set(now),
-        })
-        .on_conflict(
-            OnConflict::column(fleet_demand::Column::FleetKey)
-                .update_columns([
-                    fleet_demand::Column::TotalAssignedJobs,
-                    fleet_demand::Column::UpdatedAt,
-                ])
-                .to_owned(),
+        Self::target_demand_upsert_tx(
+            &tx,
+            fleet,
+            &target_key,
+            message.statistics.total_assigned_jobs,
+            now,
         )
-        .exec_without_returning(&tx)
         .await?;
-        self.listener_acquisitions_insert_tx(&tx, fleet, context.epoch, message, now)
+        self.listener_acquisitions_insert_tx(&tx, fleet, &target_key, context.epoch, message, now)
             .await?;
         self.listener_activity_tx(&tx, fleet, message, now).await?;
         self.jobs_ingest_tx(&tx, fleet, context, message, now)
@@ -152,39 +162,23 @@ impl Store {
             &tx,
             "fleet",
             "fleet.listener",
-            &serde_json::json!({"fleet_key":fleet,"epoch":context.epoch}).to_string(),
+            &serde_json::json!({"fleet_key":fleet,"target_key":target_key,"epoch":context.epoch})
+                .to_string(),
             now,
         )
         .await?;
         let result = self
-            .listener_message_view_tx(&tx, fleet, context.epoch, message.message_id, false)
+            .listener_message_view_tx(
+                &tx,
+                fleet,
+                &target_key,
+                context.epoch,
+                message.message_id,
+                false,
+            )
             .await?;
         tx.commit().await?;
         Ok(Some(result))
-    }
-
-    pub(crate) async fn listener_demand_confirmed(
-        &self,
-        fleet: &str,
-        context: &SessionEffectContext,
-        now: i64,
-    ) -> StoreResult<bool> {
-        let tx = self.begin().await?;
-        if !self
-            .listener_context_current_tx(&tx, fleet, context)
-            .await?
-        {
-            return Ok(false);
-        }
-        let touched = fleet_demand::Entity::update_many()
-            .col_expr(fleet_demand::Column::UpdatedAt, Expr::value(now))
-            .filter(fleet_demand::Column::FleetKey.eq(fleet))
-            .filter(fleet_demand::Column::UpdatedAt.lt(now))
-            .exec(&tx)
-            .await?
-            .rows_affected;
-        tx.commit().await?;
-        Ok(touched > 0)
     }
 
     pub(crate) async fn listener_message_tx(
@@ -194,9 +188,25 @@ impl Store {
         context: &SessionEffectContext,
         message_id: i64,
     ) -> StoreResult<Option<messages::Model>> {
-        let row = messages::Entity::find_by_id((fleet.to_owned(), context.epoch, message_id))
+        let target_key = context.auth_context.target.target_key();
+        let mut row = messages::Entity::find_by_id((
+            fleet.to_owned(),
+            target_key.clone(),
+            context.epoch,
+            message_id,
+        ))
+        .one(tx)
+        .await?;
+        if row.is_none() && !target_key.is_empty() {
+            row = messages::Entity::find_by_id((
+                fleet.to_owned(),
+                String::new(),
+                context.epoch,
+                message_id,
+            ))
             .one(tx)
             .await?;
+        }
         if let Some(row) = &row {
             verify_message_authority(row, context)?;
         }
@@ -207,6 +217,7 @@ impl Store {
         &self,
         tx: &DatabaseTransaction,
         fleet: &str,
+        target_key: &str,
         epoch: i64,
         message_id: i64,
         acked: bool,
@@ -215,6 +226,7 @@ impl Store {
             .select_only()
             .column(acquisitions::Column::RunnerRequestId)
             .filter(acquisitions::Column::FleetKey.eq(fleet))
+            .filter(acquisitions::Column::TargetKey.is_in(target_key_candidates(target_key)))
             .filter(acquisitions::Column::Epoch.eq(epoch))
             .filter(acquisitions::Column::MessageId.eq(message_id))
             .filter(acquisitions::Column::State.eq("Pending"))
@@ -241,10 +253,15 @@ impl Store {
         {
             return Ok(vec![]);
         }
+        let target_key = context.auth_context.target.target_key();
         let pending = probe(acquisitions::Entity)
             .and_where(same(
                 acquisitions::Column::FleetKey,
                 messages::Column::FleetKey,
+            ))
+            .and_where(same(
+                acquisitions::Column::TargetKey,
+                messages::Column::TargetKey,
             ))
             .and_where(same(acquisitions::Column::Epoch, messages::Column::Epoch))
             .and_where(same(
@@ -255,6 +272,7 @@ impl Store {
             .to_owned();
         let rows = messages::Entity::find()
             .filter(messages::Column::FleetKey.eq(fleet))
+            .filter(messages::Column::TargetKey.is_in(target_key_candidates(&target_key)))
             .filter(messages::Column::Epoch.eq(context.epoch))
             .filter(col(messages::Column::Acked).eq(0).or(Expr::exists(pending)))
             .order_by_asc(messages::Column::MessageId)
@@ -267,6 +285,7 @@ impl Store {
                 self.listener_message_view_tx(
                     &tx,
                     fleet,
+                    &row.target_key,
                     context.epoch,
                     row.message_id,
                     row.acked != 0,
@@ -289,17 +308,21 @@ impl Store {
         if !self
             .listener_context_current_tx(&tx, fleet, context)
             .await?
-            || self
-                .listener_message_tx(&tx, fleet, context, message_id)
-                .await?
-                .is_none()
         {
             return Ok(false);
         }
+        let Some(row) = self
+            .listener_message_tx(&tx, fleet, context, message_id)
+            .await?
+        else {
+            return Ok(false);
+        };
+        let target_key = context.auth_context.target.target_key();
         let earlier = messages::Entity::find()
             .select_only()
             .column(messages::Column::MessageId)
             .filter(messages::Column::FleetKey.eq(fleet))
+            .filter(messages::Column::TargetKey.is_in(target_key_candidates(&target_key)))
             .filter(messages::Column::Epoch.eq(context.epoch))
             .filter(messages::Column::MessageId.lt(message_id))
             .filter(messages::Column::Acked.eq(0))
@@ -316,17 +339,18 @@ impl Store {
             .col_expr(messages::Column::Acked, Expr::value(1))
             .col_expr(messages::Column::UpdatedAt, Expr::value(now))
             .filter(messages::Column::FleetKey.eq(fleet))
+            .filter(messages::Column::TargetKey.eq(&row.target_key))
             .filter(messages::Column::Epoch.eq(context.epoch))
             .filter(messages::Column::MessageId.eq(message_id))
             .exec(&tx)
             .await?;
-        // SQLite's two-argument MAX is a scalar, not the aggregate.
         let advanced = Func::cust(Alias::new("MAX"))
             .arg(col(fleet_sessions::Column::LastMessageId))
             .arg(Expr::value(message_id));
         fleet_sessions::Entity::update_many()
             .col_expr(fleet_sessions::Column::LastMessageId, advanced.into())
             .filter(fleet_sessions::Column::FleetKey.eq(fleet))
+            .filter(fleet_sessions::Column::TargetKey.is_in(target_key_candidates(&target_key)))
             .filter(fleet_sessions::Column::Epoch.eq(context.epoch))
             .exec(&tx)
             .await?;

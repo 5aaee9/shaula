@@ -132,6 +132,7 @@ impl Fixture {
     }
     pub async fn seed(&self, state: G) -> TestResult<GenerationRecord> {
         let record = GenerationRecord {
+            target_key: None,
             id: "generation".into(),
             fleet_key: "fleet".into(),
             runner_name: "pool-generation".into(),

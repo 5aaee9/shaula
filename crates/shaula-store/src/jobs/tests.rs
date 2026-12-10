@@ -131,6 +131,7 @@ async fn generation_with_runner(
 ) -> TestResult {
     store
         .generation_insert(shaula_core::registry::GenerationRecord {
+            target_key: None,
             id: id.into(),
             fleet_key: "fleet".into(),
             runner_name: runner_name.into(),

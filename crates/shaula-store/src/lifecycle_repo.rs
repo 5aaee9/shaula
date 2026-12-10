@@ -40,48 +40,25 @@ impl Store {
         connection: &C,
         record: shaula_core::registry::GenerationRecord,
     ) -> StoreResult<()> {
-        let (
-            id,
-            fleet_key,
-            runner_name,
-            generation_name,
-            fleet_revision,
-            inputs_digest,
-            workspace_path,
-            now,
-        ) = (
-            &record.id,
-            &record.fleet_key,
-            &record.runner_name,
-            &record.generation_name,
-            record.fleet_revision,
-            &record.inputs_digest,
-            &record.workspace_path,
-            record.created_at,
-        );
-        let template = (
-            record.template_profile_key.clone(),
-            record.template_revision,
-            record.template_artifact_digest.clone(),
-            record.attestation_id.clone(),
-        );
+        let now = record.created_at;
         let row = runner_generations::ActiveModel {
-            id: Set(id.to_string()),
-            fleet_key: Set(fleet_key.to_string()),
-            runner_name: Set(runner_name.to_string()),
-            generation_name: Set(generation_name.to_string()),
-            fleet_revision: Set(fleet_revision),
-            template_profile_key: Set(template.0),
-            template_revision: Set(template.1),
-            template_artifact_digest: Set(template.2),
-            attestation_id: Set(template.3),
-            inputs_digest: Set(inputs_digest.to_string()),
+            id: Set(record.id.clone()),
+            fleet_key: Set(record.fleet_key.clone()),
+            target_key: Set(record.target_key.clone()),
+            runner_name: Set(record.runner_name.clone()),
+            generation_name: Set(record.generation_name.clone()),
+            fleet_revision: Set(record.fleet_revision),
+            template_profile_key: Set(record.template_profile_key.clone()),
+            template_revision: Set(record.template_revision),
+            template_artifact_digest: Set(record.template_artifact_digest.clone()),
+            attestation_id: Set(record.attestation_id.clone()),
+            inputs_digest: Set(record.inputs_digest.clone()),
             state: Set("CreatePending".to_string()),
             subphase: Set(None),
             jit_phase: Set(None),
             github_runner_id: Set(None),
             pool_member_key: Set(record.pool_member_key.clone()),
-            workspace_path: Set(workspace_path.to_string()),
+            workspace_path: Set(record.workspace_path.clone()),
             shaula_result_json: Set(None),
             shaula_result_digest: Set(None),
             provisioned_at: Set(None),
@@ -94,7 +71,14 @@ impl Store {
         runner_generations::Entity::insert(row)
             .exec(connection)
             .await?;
-        Self::jobs_snapshot_generation(connection, id, fleet_key, fleet_revision).await?;
+        Self::jobs_snapshot_generation(
+            connection,
+            &record.id,
+            &record.fleet_key,
+            record.target_key.as_deref(),
+            record.fleet_revision,
+        )
+        .await?;
         Ok(())
     }
 
@@ -321,6 +305,14 @@ impl Store {
                     "fleet fence moved: head revision {} vs generation {}, deleting={}",
                     fleet.desired_revision, generation.fleet_revision, deleting
                 )));
+            }
+            if let Some(tk) = generation.target_key.as_deref().filter(|s| !s.is_empty()) {
+                if Self::handoff_row_on(tx, &generation.fleet_key, tk)
+                    .await?
+                    .is_some_and(|h| h.cleanup_only)
+                {
+                    return Ok(Err(format!("target {tk} removed from fleet")));
+                }
             }
         }
         Self::operation_insert_on(tx, insert).await?;

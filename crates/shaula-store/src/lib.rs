@@ -24,6 +24,7 @@ mod lifecycle_bootstrap;
 mod lifecycle_repo;
 mod listener_acquisitions;
 mod listener_activity;
+mod listener_demand;
 mod listener_messages;
 mod metrics;
 pub mod operation_logs;
@@ -49,6 +50,36 @@ pub(crate) fn spec_is_forgejo(json: &str) -> bool {
 
 /// True when `json` parses as a Pool Fleet spec (Forgejo or GitLab): no Auth
 /// Handoff or installation context. Unparseable specs are treated as GitHub.
+/// Extracts 1..=N GitHub targets from either `github.targets` or legacy
+/// `github.target`, supporting partial fixture JSON in store unit tests.
+pub(crate) fn github_targets_from_spec_json(
+    spec_json: &str,
+) -> StoreResult<Vec<shaula_core::github::GitHubTarget>> {
+    let value: serde_json::Value = serde_json::from_str(spec_json)
+        .map_err(|e| StoreError::Corrupt(format!("fleet spec json corrupt: {e}")))?;
+    let github = value
+        .get("github")
+        .ok_or_else(|| StoreError::Corrupt("fleet spec has no github section".into()))?;
+    if let Some(targets_val) = github.get("targets") {
+        let targets: Vec<shaula_core::github::GitHubTarget> =
+            serde_json::from_value(targets_val.clone()).map_err(|e| {
+                StoreError::Corrupt(format!("fleet spec has invalid github targets: {e}"))
+            })?;
+        if targets.is_empty() {
+            return Err(StoreError::Corrupt(
+                "fleet spec github targets cannot be empty".into(),
+            ));
+        }
+        return Ok(targets);
+    }
+    let target_val = github
+        .get("target")
+        .ok_or_else(|| StoreError::Corrupt("fleet spec has no valid github target".into()))?;
+    let target: shaula_core::github::GitHubTarget = serde_json::from_value(target_val.clone())
+        .map_err(|e| StoreError::Corrupt(format!("fleet spec has no valid github target: {e}")))?;
+    Ok(vec![target])
+}
+
 pub(crate) fn spec_is_pool(json: &str) -> bool {
     serde_json::from_str::<shaula_core::fleet::FleetSpec>(json)
         .is_ok_and(|spec| spec.kind.is_pool())
