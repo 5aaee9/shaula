@@ -5,7 +5,7 @@ terraform {
   required_providers {
     alicloud = {
       source  = "aliyun/alicloud"
-      version = "1.292.0"
+      version = "2.5.0"
     }
   }
 }

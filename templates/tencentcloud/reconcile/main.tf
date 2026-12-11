@@ -4,7 +4,7 @@ terraform {
   required_providers {
     tencentcloud = {
       source  = "tencentcloudstack/tencentcloud"
-      version = "1.83.31"
+      version = "1.83.48"
     }
   }
 }
@@ -29,7 +29,7 @@ output "shaula_discover" {
       {
         role = "runner"
         resources = [
-          for inst in data.tencentcloud_instances.runner.instance_lists : {
+          for inst in data.tencentcloud_instances.runner.instance_list : {
             address   = "tencentcloud_instance.runner"
             import_id = inst.instance_id
           }
