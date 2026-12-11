@@ -111,9 +111,11 @@ async fn run_scenario_once() -> TestResult<RepeatableArtifact> {
         .to_string();
     assert_eq!(ready_phase, "Ready");
 
-    // Wait for async diagnostic snapshot writer to persist the Ready scale_up observation.
+    // Wait for async diagnostic snapshot writer to flush tick 4's Ready scale_up observation.
+    let expected_observed =
+        shaula_core::diagnostics::timestamp(h.now_ms()).ok_or("valid test time")?;
     let mut ready_scale_up_outcome = String::new();
-    for _ in 0..100 {
+    for _ in 0..200 {
         let (s_diag, _, diag_body) = h
             .http("GET", FLEET_DIAGNOSTICS_URI, None, None, None)
             .await?;
@@ -122,7 +124,9 @@ async fn run_scenario_once() -> TestResult<RepeatableArtifact> {
             .as_array()
             .and_then(|qs| qs.iter().find(|q| q["question"] == "scale_up"))
         {
-            if scale_up["basis"]["kind"] == "recorded_decision" {
+            if scale_up["basis"]["kind"] == "recorded_decision"
+                && scale_up["basis"]["observedAt"].as_str() == Some(expected_observed.as_str())
+            {
                 let reasons = scale_up["reasons"]
                     .as_array()
                     .map(|rs| {
