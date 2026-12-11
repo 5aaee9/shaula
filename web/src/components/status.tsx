@@ -11,11 +11,13 @@ import { Skeleton } from "./ui/skeleton";
 export function StatusBadge({ value }: { value: string }) {
   const tone = /^(ready|active|converged|passed)$/i.test(value)
     ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-    : /fail|reject|block|error|absent/i.test(value)
+    : /fail|reject|block|error|absent|quarantin/i.test(value)
       ? "border-rose-200 bg-rose-50 text-rose-700"
-      : /pending|validat|retir|drain|accept|start|progress/i.test(value)
-        ? "border-amber-200 bg-amber-50 text-amber-800"
-        : "";
+      : /running|sync|assign|queue/i.test(value)
+        ? "border-blue-200 bg-blue-50 text-blue-700"
+        : /pending|validat|retir|drain|accept|start|progress/i.test(value)
+          ? "border-amber-200 bg-amber-50 text-amber-800"
+          : "";
   return (
     <Badge variant="outline" className={tone}>
       <span className="size-1.5 shrink-0 rounded-full bg-current" />

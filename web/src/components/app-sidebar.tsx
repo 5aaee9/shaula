@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 import { Link } from "react-router-dom";
-import { navigation } from "@/lib/navigation";
+import { navigationGroups } from "@/lib/navigation";
 import type { Session } from "@/lib/types";
 import { NavMain } from "@/components/nav-main";
 import { NavUser } from "@/components/nav-user";
@@ -46,7 +46,7 @@ export function AppSidebar({
         </SidebarMenu>
       </SidebarHeader>
       <SidebarContent>
-        <NavMain items={navigation} />
+        <NavMain groups={navigationGroups} />
       </SidebarContent>
       <SidebarFooter>
         <NavUser session={session} onRefresh={onRefreshSession} />

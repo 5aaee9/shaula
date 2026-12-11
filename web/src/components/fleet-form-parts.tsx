@@ -8,6 +8,7 @@ import { FleetTemplateInputs } from "./fleet-template-inputs";
 import { FleetTemplateSelection } from "./fleet-template-selection";
 import { TemplatePoolEditor } from "./template-pool-editor";
 import { Button } from "./ui/button";
+import { Frame, FrameFooter, FramePanel } from "./ui/frame";
 import { Input } from "./ui/input";
 import { ErrorNotice, Field } from "./status";
 
@@ -34,22 +35,26 @@ export function FleetFormFrame({
   return (
     <section
       aria-label={editing ? `Edit ${fleetKey}` : "Create fleet"}
-      className="mx-auto w-full max-w-5xl rounded-lg border bg-card p-6 shadow-sm"
+      className="mx-auto w-full max-w-5xl"
     >
-      <form className="form-stack" onSubmit={onSubmit}>
-        <fieldset disabled={busy} className="form-stack">
-          {children}
-        </fieldset>
-        {error !== null && <ErrorNotice error={error} />}
-        <div className="dialog-actions">
-          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={busy || !canSubmit}>
-            {busy ? <LoaderCircle className="animate-spin" /> : <Save />}
-            {editing ? "Save changes" : "Create fleet"}
-          </Button>
-        </div>
+      <form onSubmit={onSubmit}>
+        <Frame>
+          <FramePanel className="p-6">
+            <fieldset disabled={busy} className="form-stack">
+              {children}
+            </fieldset>
+            {error !== null && <ErrorNotice error={error} />}
+          </FramePanel>
+          <FrameFooter className="justify-end px-3 py-2">
+            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={busy || !canSubmit}>
+              {busy ? <LoaderCircle className="animate-spin" /> : <Save />}
+              {editing ? "Save changes" : "Create fleet"}
+            </Button>
+          </FrameFooter>
+        </Frame>
       </form>
     </section>
   );

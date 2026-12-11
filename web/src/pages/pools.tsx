@@ -6,6 +6,7 @@ import { api, resourcePath } from "@/lib/api";
 import { useTemplatePools } from "@/lib/queries";
 import type { TemplatePoolResource } from "@/lib/types";
 import { Button } from "@/components/ui/button";
+import { Frame, FrameHeader, FramePanel } from "@/components/ui/frame";
 import { Modal } from "@/components/modal";
 import { Empty, ErrorNotice, Loading } from "@/components/status";
 import { PoolForm } from "@/components/pool-form";
@@ -51,34 +52,42 @@ function PoolInventory({
   if (!summaries.length) return <Empty title="No template pools yet" />;
   return (
     <section aria-label="Template pool inventory">
-      <div className="section-heading">
-        <h2>
-          All pools <span className="count">{summaries.length}</span>
-        </h2>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={pools.isFetching}
-          onClick={() => void pools.refetch()}
-        >
-          <RefreshCw className={pools.isFetching ? "animate-spin" : undefined} />
-          Refresh
-        </Button>
-      </div>
-      <ul className="divide-y">
-        {summaries.map((pool) => (
-          <li key={pool.key} className="flex flex-wrap items-center justify-between gap-3 py-3">
-            <p className="min-w-0 font-medium break-all">
-              {pool.key} <span className="font-normal text-muted-foreground">r{pool.revision}</span>
-            </p>
-            {scopes.includes("template.publish") && (
-              <Button variant="outline" size="sm" onClick={() => onEdit(pool.key)}>
-                Edit
-              </Button>
-            )}
-          </li>
-        ))}
-      </ul>
+      <Frame>
+        <FrameHeader>
+          <h2 className="text-sm font-semibold">
+            All pools <span className="count">{summaries.length}</span>
+          </h2>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={pools.isFetching}
+            onClick={() => void pools.refetch()}
+          >
+            <RefreshCw className={pools.isFetching ? "animate-spin" : undefined} />
+            Refresh
+          </Button>
+        </FrameHeader>
+        <FramePanel className="overflow-hidden">
+          <ul className="divide-y">
+            {summaries.map((pool) => (
+              <li
+                key={pool.key}
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+              >
+                <p className="min-w-0 font-medium break-all">
+                  {pool.key}{" "}
+                  <span className="font-normal text-muted-foreground">r{pool.revision}</span>
+                </p>
+                {scopes.includes("template.publish") && (
+                  <Button variant="outline" size="sm" onClick={() => onEdit(pool.key)}>
+                    Edit
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </FramePanel>
+      </Frame>
     </section>
   );
 }

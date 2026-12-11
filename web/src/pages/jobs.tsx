@@ -95,7 +95,7 @@ export function JobsPage({ scopes }: { scopes: string[] }) {
                     available separately.
                   </Empty>
                 ) : (
-                  <div className="rounded-md border">
+                  <div className="table-scroll">
                     <Table>
                       <TableColumns
                         labels={[

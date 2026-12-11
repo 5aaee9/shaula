@@ -58,39 +58,41 @@ export function UnassignedRunners({ scopes }: { scopes: string[] }) {
                 {generations.data.items.length === 0 ? (
                   <Empty title="No unassigned runners" />
                 ) : (
-                  <Table>
-                    <TableColumns
-                      labels={[
-                        "Runner",
-                        "Pool member",
-                        "Fleet",
-                        "Runner status",
-                        "Association",
-                        "Updated",
-                      ]}
-                    />
-                    <TableBody>
-                      {generations.data.items.map((generation) => (
-                        <TableRow key={generation.id}>
-                          <TableCell>
-                            <Link
-                              className="font-medium underline"
-                              to={`/jobs/runners/${encodeURIComponent(generation.id)}`}
-                            >
-                              {generation.runner_name}
-                            </Link>
-                          </TableCell>
-                          <TableCell>{generation.pool_member_key || "—"}</TableCell>
-                          <TableCell>{generation.fleet_key}</TableCell>
-                          <TableCell>
-                            <StatusBadge value={generation.state} />
-                          </TableCell>
-                          <TableCell>{generation.association_status}</TableCell>
-                          <TableCell>{historyTime(generation.updated_at)}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
+                  <div className="table-scroll">
+                    <Table>
+                      <TableColumns
+                        labels={[
+                          "Runner",
+                          "Pool member",
+                          "Fleet",
+                          "Runner status",
+                          "Association",
+                          "Updated",
+                        ]}
+                      />
+                      <TableBody>
+                        {generations.data.items.map((generation) => (
+                          <TableRow key={generation.id}>
+                            <TableCell>
+                              <Link
+                                className="font-medium underline"
+                                to={`/jobs/runners/${encodeURIComponent(generation.id)}`}
+                              >
+                                {generation.runner_name}
+                              </Link>
+                            </TableCell>
+                            <TableCell>{generation.pool_member_key || "—"}</TableCell>
+                            <TableCell>{generation.fleet_key}</TableCell>
+                            <TableCell>
+                              <StatusBadge value={generation.state} />
+                            </TableCell>
+                            <TableCell>{generation.association_status}</TableCell>
+                            <TableCell>{historyTime(generation.updated_at)}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
                 )}
                 <div className="mt-4 flex gap-2">
                   <Button

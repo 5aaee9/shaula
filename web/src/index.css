@@ -35,35 +35,35 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
-/* shadcn/ui neutral theme. Domain status colors live in StatusBadge. */
+/* coss.com/ui-inspired Zinc neutral theme. Domain status colors live in StatusBadge. */
 :root {
   --radius: 0.5rem;
   --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
+  --foreground: oklch(0.141 0.005 285.823);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
+  --card-foreground: oklch(0.141 0.005 285.823);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.141 0.005 285.823);
+  --primary: oklch(0.21 0.006 285.885);
   --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.967 0.001 286.375);
+  --secondary-foreground: oklch(0.21 0.006 285.885);
+  --muted: oklch(0.967 0.001 286.375);
+  --muted-foreground: oklch(0.552 0.016 285.938);
+  --accent: oklch(0.967 0.001 286.375);
+  --accent-foreground: oklch(0.21 0.006 285.885);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
+  --border: oklch(0.92 0.004 286.32);
+  --input: oklch(0.871 0.006 286.286);
+  --ring: oklch(0.705 0.015 286.067);
+  --sidebar: oklch(0.985 0.001 286.375);
+  --sidebar-foreground: oklch(0.141 0.005 285.823);
+  --sidebar-primary: oklch(0.21 0.006 285.885);
   --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar-accent: oklch(0.967 0.001 286.375);
+  --sidebar-accent-foreground: oklch(0.21 0.006 285.885);
+  --sidebar-border: oklch(0.92 0.004 286.32);
+  --sidebar-ring: oklch(0.705 0.015 286.067);
   color-scheme: light;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -116,10 +116,13 @@
     @apply flex items-center gap-2 text-muted-foreground;
   }
   .table-scroll {
-    @apply relative w-full min-w-0 overflow-hidden rounded-lg border;
+    @apply relative w-full min-w-0 rounded-2xl border bg-muted/72 p-1;
+  }
+  .table-scroll [data-slot="table-container"] {
+    @apply overflow-x-auto rounded-xl border bg-card shadow-xs;
   }
   .table-scroll thead {
-    @apply bg-muted;
+    @apply bg-muted/40;
   }
   .resource-name {
     @apply flex min-w-40 items-center gap-3 py-1 text-sm;
@@ -131,7 +134,7 @@
     @apply mt-1 block text-xs text-muted-foreground;
   }
   .resource-icon {
-    @apply grid size-8 shrink-0 place-items-center rounded-md border bg-muted/50 text-muted-foreground;
+    @apply grid size-8 shrink-0 place-items-center rounded-lg border bg-muted/72 text-foreground;
   }
   .resource-icon svg {
     @apply size-4;
@@ -144,16 +147,16 @@
     @apply min-w-18 max-w-24 text-sm;
   }
   .capacity-track {
-    @apply mt-2 h-1 overflow-hidden rounded-full bg-muted;
+    @apply mt-2 h-1.5 overflow-hidden rounded-full bg-muted;
   }
   .capacity-track > span {
-    @apply block h-full bg-primary;
+    @apply block h-full rounded-full bg-primary;
   }
   .table-footer {
-    @apply flex justify-between gap-2 border-t px-4 py-3 text-xs text-muted-foreground;
+    @apply flex justify-between gap-2 px-3 py-2 text-xs text-muted-foreground;
   }
   .change-notice {
-    @apply mb-6 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm;
+    @apply mb-6 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm shadow-xs;
     overflow-wrap: anywhere;
   }
   .back-link {
@@ -182,13 +185,13 @@
     overflow-wrap: anywhere;
   }
   .label-chip {
-    @apply rounded-md border bg-muted/50 px-2 py-1 text-xs;
+    @apply rounded-md border bg-muted/72 px-2 py-0.5 text-xs font-medium;
   }
   .text-link {
     @apply underline underline-offset-4;
   }
   .json-view {
-    @apply overflow-x-auto rounded-lg border bg-muted/50 p-4 text-xs leading-relaxed;
+    @apply overflow-x-auto rounded-xl border bg-muted/50 p-4 text-xs leading-relaxed shadow-xs;
   }
   .form-stack {
     @apply flex min-w-0 flex-col gap-4;
@@ -197,7 +200,10 @@
     @apply grid grid-cols-2 gap-3 sm:gap-4;
   }
   .dialog-actions {
-    @apply flex justify-end gap-2 pt-1;
+    @apply flex justify-end gap-2 pt-2;
+  }
+  [data-slot="dialog-content"] .dialog-actions {
+    @apply -mx-6 -mb-6 mt-2 border-t bg-muted/72 px-6 py-4;
   }
 }
 
