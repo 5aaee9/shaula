@@ -55,7 +55,7 @@ in
       default = self.packages.${pkgs.stdenv.hostPlatform.system}.terraform;
       defaultText = lib.literalExpression "inputs.shaula.packages.\${pkgs.stdenv.hostPlatform.system}.terraform";
       description = ''
-        Exact Terraform CLI, defaulting to the verified 1.9.8 release binary
+        Exact Terraform CLI, defaulting to the verified 1.17.3 release binary
         under BUSL-1.1. Changing it changes attestation authority and requires
         renewed compatibility acceptance. OpenTofu is not a supported substitute.
       '';

@@ -8,21 +8,21 @@ let
   archives = {
     x86_64-linux = {
       arch = "amd64";
-      sha256 = "186e0145f5e5f2eb97cbd785bc78f21bae4ef15119349f6ad4fa535b83b10df8";
+      sha256 = "c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510";
     };
     aarch64-linux = {
       arch = "arm64";
-      sha256 = "f85868798834558239f6148834884008f2722548f84034c9b0f62934b2d73ebb";
+      sha256 = "f776c79bfd8ab9c2ddef36a2a2c27b8b44f9cd0ab56f7e6ce1e39e5884a985db";
     };
   };
   archive = archives.${stdenvNoCC.hostPlatform.system};
 in
 # Match the existing protocol acceptance pin. These are the official release
-# ZIP digests from https://releases.hashicorp.com/terraform/1.9.8/terraform_1.9.8_SHA256SUMS.
+# ZIP digests from https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3_SHA256SUMS.
 # Do not strip/rewrite the binary: its exact bytes are attestation authority.
 stdenvNoCC.mkDerivation rec {
   pname = "terraform";
-  version = "1.9.8";
+  version = "1.17.3";
   src = fetchurl {
     url = "https://releases.hashicorp.com/terraform/${version}/terraform_${version}_linux_${archive.arch}.zip";
     inherit (archive) sha256;

@@ -72,7 +72,7 @@ runtime_policy_digest: sha256:fixture
             ""
         };
         format!(
-            r#"terraform {{ required_version = "= 1.9.8" }}
+            r#"terraform {{ required_version = "= 1.17.3" }}
 variable "shaula" {{ type = any }}
 resource "terraform_data" "runner" {{
   input = var.shaula.generation.id

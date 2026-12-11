@@ -2,7 +2,7 @@
 
 This harness starts **actual `shaula serve`**, isolated SQLite and a disposable HTTPS OIDC issuer. It publishes the bundled artifact and credential through authenticated HTTP; the production supervisor and Terraform own Runner Create/Destroy. No fake runtime or direct Runner start/registration substitutes for the lifecycle. Permission-only probes separately create/delete registrations to test scoped API authorization.
 
-Prerequisites: Linux with writable cgroup v2 delegation and `cgroup.kill`, real Docker Engine (not Podman), Node 22.13+, OpenSSL, tar, Terraform **1.9.8**, and a built Shaula binary. The test parent must run inside the delegation; `scripts/lifecycle-acceptance.sh` derives `SHAULA_TEST_CGROUP` from that parent. The caller must be in the Docker host network namespace (enter the RootlessKit child user/mount/network namespace for rootless Docker). Only generated test workflows run. Do not expose fixture ports on a production host.
+Prerequisites: Linux with writable cgroup v2 delegation and `cgroup.kill`, real Docker Engine (not Podman), Node 22.13+, OpenSSL, tar, Terraform **1.17.3**, and a built Shaula binary. The test parent must run inside the delegation; `scripts/lifecycle-acceptance.sh` derives `SHAULA_TEST_CGROUP` from that parent. The caller must be in the Docker host network namespace (enter the RootlessKit child user/mount/network namespace for rootless Docker). Only generated test workflows run. Do not expose fixture ports on a production host.
 
 ```sh
 npm ci --prefix web

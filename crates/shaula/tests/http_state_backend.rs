@@ -178,7 +178,7 @@ async fn http_wire_persists_to_sqlite_and_management_oidc_stays_separate() -> Te
 }
 
 #[tokio::test]
-#[ignore = "requires SHAULA_TEST_TERRAFORM pointing to verified Terraform 1.9.8"]
+#[ignore = "requires SHAULA_TEST_TERRAFORM pointing to verified Terraform 1.17.3"]
 async fn pinned_terraform_uses_standard_lock_query_protocol_and_keeps_state_in_database(
 ) -> TestResult {
     let executable = PathBuf::from(std::env::var("SHAULA_TEST_TERRAFORM")?);
@@ -262,7 +262,7 @@ runtime_policy_digest: sha256:fixture
     std::fs::write(workspace.join("shaula.tfvars.json"), "{}")?;
     let flow =
         shaula_template::engine::TerraformFlow::open(executable, Duration::from_secs(30)).await?;
-    assert_eq!(flow.version, "1.9.8");
+    assert_eq!(flow.version, "1.17.3");
     let env = config.environment(&[])?;
     let shape = [shaula_core::template::ManagedResourceRole {
         role: "runner".into(),

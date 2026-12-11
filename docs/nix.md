@@ -11,7 +11,7 @@ Linux outputs are provided for `x86_64-linux` and `aarch64-linux`:
 | Output | Purpose |
 | --- | --- |
 | `packages.<system>.shaula` / `default` | Release executable with the Vite operator UI embedded |
-| `packages.<system>.terraform` | Exact Terraform 1.9.8 release binary used by protocol acceptance |
+| `packages.<system>.terraform` | Exact Terraform 1.17.3 release binary used by protocol acceptance |
 | `devShells.<system>.default` | Fenix Rust, Cargo, Clippy, rustfmt, nextest, Node/npm, Terraform and treefmt |
 | `formatter.<system>` | treefmt-nix formatting and static linting |
 | `nixosModules.shaula` / `default` | `services.shaula` systemd service |
@@ -61,6 +61,11 @@ HTTPS-published checksum list. The binary is not stripped; its bytes are part of
 attestation authority. This is not an endorsement of every provider/version or
 an automatic conformance attestation. Updating Terraform requires updating both
 platform hashes and renewing the existing pinned protocol acceptance test.
+
+Before switching Terraform binaries, pause new Runner creation and drain all
+existing Generations, including pending cleanup and recovery. Destroy and
+reconciliation require the original binary digest. To defer the switch during
+a NixOS upgrade, pin `services.shaula.terraformPackage` to the previous package.
 
 ## NixOS service
 
