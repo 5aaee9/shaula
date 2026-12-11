@@ -170,20 +170,32 @@ impl OperationLogArchive {
             record.capture_sealed_at = Some(now());
             self.save(&record).await?;
         }
-        self.reap_orphans().await?;
-        self.disk_usage
-            .store(self.disk_bytes().await?, Ordering::Relaxed);
+        let observed = self.reap_orphans_and_measure_disk().await?;
+        self.disk_usage.store(observed, Ordering::Relaxed);
         self.prune_locked(0).await
     }
 
+    /// Fast index-backed retention and metadata pruning without a full
+    /// filesystem sweep. Safe to run on every periodic maintenance tick.
+    pub async fn prune(&self) -> CoreResult<()> {
+        let _writer = self.writer.write().await;
+        self.prune_locked(0).await?;
+        self.prune_metadata().await
+    }
+
+    /// Full maintenance: retention/metadata pruning plus a single-pass
+    /// filesystem sweep to reap stale orphans, remove stale empty directories,
+    /// and reconcile disk usage reservations.
     pub async fn maintenance(&self) -> CoreResult<()> {
         let _writer = self.writer.write().await;
-        self.reap_orphans().await?;
+        self.prune_locked(0).await?;
+        let observed = self.reap_orphans_and_measure_disk().await?;
         // A timed-out filesystem future can still have an in-flight blocking write.
         // Never release its reservation using a scan that raced that write.
-        self.disk_usage
-            .fetch_max(self.disk_bytes().await?, Ordering::Relaxed);
-        self.prune_locked(0).await?;
+        self.disk_usage.fetch_max(observed, Ordering::Relaxed);
+        if self.disk_usage.load(Ordering::Relaxed) > self.config.quota_bytes {
+            self.prune_locked(0).await?;
+        }
         self.prune_metadata().await
     }
 
@@ -191,6 +203,20 @@ impl OperationLogArchive {
         let cutoff =
             now().saturating_sub(i64::from(self.config.metadata_retention_days) * 86_400_000);
         let db = self.store.connection();
+        let has_candidates = log_invocations::Entity::find()
+            .select_only()
+            .column(log_invocations::Column::Id)
+            .filter(log_invocations::Column::SealedAt.lt(cutoff))
+            .filter(log_invocations::Column::RetainedBytes.eq(0))
+            .limit(1)
+            .into_tuple::<String>()
+            .one(db)
+            .await
+            .map_err(|_| unavailable())?
+            .is_some();
+        if !has_candidates {
+            return Ok(());
+        }
         db.execute(db.get_database_backend().build(&prune::metadata(cutoff)))
             .await
             .map_err(|_| unavailable())?;
@@ -228,6 +254,7 @@ impl OperationLogArchive {
             for chunk in chunks {
                 self.remove_chunk(&id, &chunk).await?;
             }
+            let _ = tokio::fs::remove_dir(self.root.join(&id)).await;
             used = self.disk_usage.load(Ordering::Relaxed);
             record.retained_bytes = 0;
             record.capture_status = "expired".into();

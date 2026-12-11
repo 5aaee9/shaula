@@ -108,6 +108,7 @@ impl Diagnostics {
         }
         let mut ticker = tokio::time::interval(Duration::from_secs(60));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut tick_count: u64 = 0;
         loop {
             if *shutdown.borrow() {
                 break;
@@ -119,15 +120,25 @@ impl Diagnostics {
                 },
                 _ = ticker.tick() => {
                     if let Some(logs) = &self.logs {
-                        match tokio::time::timeout(Duration::from_secs(5), logs.maintenance()).await {
+                        let full_sweep = tick_count > 0 && tick_count.is_multiple_of(15);
+                        let outcome = if full_sweep {
+                            tokio::time::timeout(Duration::from_secs(60), logs.maintenance()).await
+                        } else {
+                            tokio::time::timeout(Duration::from_secs(15), logs.prune()).await
+                        };
+                        match outcome {
                             Ok(Ok(())) => {},
-                            _ => tracing::warn!("operation log maintenance incomplete"),
+                            Ok(Err(err)) => tracing::warn!(full_sweep, code = err.code.as_str(), "operation log maintenance incomplete"),
+                            Err(_) => tracing::warn!(full_sweep, "operation log maintenance timed out"),
                         }
                     }
                     let cutoff = crate::SystemClock.now_unix_ms().saturating_sub(i64::from(self.metadata_retention_days) * 86_400_000);
-                    if !matches!(tokio::time::timeout(Duration::from_secs(5), self.store.prune_job_history(cutoff)).await, Ok(Ok(()))) {
-                        tracing::warn!("job history maintenance incomplete");
+                    match tokio::time::timeout(Duration::from_secs(30), self.store.prune_job_history(cutoff)).await {
+                        Ok(Ok(())) => {},
+                        Ok(Err(err)) => tracing::warn!(error = %err, "job history maintenance incomplete"),
+                        Err(_) => tracing::warn!("job history maintenance timed out"),
                     }
+                    tick_count = tick_count.wrapping_add(1);
                 },
                 _ = shutdown.changed() => break,
             }
