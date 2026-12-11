@@ -152,24 +152,22 @@ impl LifecycleStore for SqliteControlPlane {
             .await
             .map_err(core_err)
     }
-    async fn target_demand_get(
+    async fn target_demand_get(&self, fk: &str, tk: &str) -> CoreResult<AssignedDemand> {
+        self.store.target_demand_get(fk, tk).await.map_err(core_err)
+    }
+    async fn target_demand_with_time(
         &self,
-        fleet_key: &str,
-        target_key: &str,
-    ) -> CoreResult<AssignedDemand> {
+        fk: &str,
+        tk: &str,
+    ) -> CoreResult<Option<(i64, Option<i64>)>> {
         self.store
-            .target_demand_get(fleet_key, target_key)
+            .target_demand_with_time(fk, tk)
             .await
             .map_err(core_err)
     }
-    async fn target_demand_clear(
-        &self,
-        fleet_key: &str,
-        target_key: &str,
-        now: i64,
-    ) -> CoreResult<()> {
+    async fn target_demand_clear(&self, fk: &str, tk: &str, now: i64) -> CoreResult<()> {
         self.store
-            .target_demand_clear(fleet_key, target_key, now)
+            .target_demand_clear(fk, tk, now)
             .await
             .map_err(core_err)
     }

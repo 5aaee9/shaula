@@ -110,19 +110,17 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) async fn target_demand_get(
+    pub(crate) async fn target_demand_with_time(
         &self,
         fleet_key: &str,
         target_key: &str,
-    ) -> StoreResult<AssignedDemand> {
+    ) -> StoreResult<Option<(i64, Option<i64>)>> {
         if let Some(row) =
             fleet_target_demand::Entity::find_by_id((fleet_key.to_string(), target_key.to_string()))
                 .one(self.connection())
                 .await?
         {
-            return Ok(AssignedDemand {
-                total_assigned_jobs: row.total_assigned_jobs,
-            });
+            return Ok(Some((row.total_assigned_jobs, Some(row.updated_at))));
         }
         let any_target_rows = fleet_target_demand::Entity::find()
             .filter(fleet_target_demand::Column::FleetKey.eq(fleet_key))
@@ -131,12 +129,24 @@ impl Store {
             .is_some();
         if !any_target_rows {
             if let Some(legacy) = self.demand_get(fleet_key).await? {
-                return Ok(AssignedDemand {
-                    total_assigned_jobs: legacy.total_assigned_jobs,
-                });
+                return Ok(Some((legacy.total_assigned_jobs, Some(legacy.updated_at))));
             }
         }
-        Ok(AssignedDemand::default())
+        Ok(None)
+    }
+
+    pub(crate) async fn target_demand_get(
+        &self,
+        fleet_key: &str,
+        target_key: &str,
+    ) -> StoreResult<AssignedDemand> {
+        Ok(AssignedDemand {
+            total_assigned_jobs: self
+                .target_demand_with_time(fleet_key, target_key)
+                .await?
+                .map(|(demand, _)| demand)
+                .unwrap_or(0),
+        })
     }
 
     pub(crate) async fn listener_demand_confirmed(

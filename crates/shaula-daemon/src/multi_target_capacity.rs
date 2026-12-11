@@ -116,12 +116,12 @@ impl MultiTargetSupervisor {
         };
         let mut demands = Vec::with_capacity(states.len());
         for state in states.iter_mut() {
-            let assigned = state
+            let demand_evidence = state
                 .leg
                 .store
-                .target_demand_get(fleet_key, &state.leg.target_key)
+                .target_demand_with_time(fleet_key, &state.leg.target_key)
                 .await?;
-            let demand = assigned.total_assigned_jobs;
+            let demand = demand_evidence.map(|(value, _)| value).unwrap_or(0);
             if state.ready_for_capacity {
                 let eff = pre_gens
                     .iter()
@@ -138,7 +138,7 @@ impl MultiTargetSupervisor {
                 state.report.destroyed += retired.destroyed;
                 state.report.quarantined += retired.quarantined;
             }
-            demands.push(demand);
+            demands.push((demand, demand_evidence));
         }
         let gens = primary.store.generations_for_fleet(fleet_key).await?;
         let total_occupancy = gens.iter().filter(|g| g.state.counts_occupancy()).count() as i64;
@@ -148,7 +148,7 @@ impl MultiTargetSupervisor {
             resource_occupancy: total_occupancy,
         };
         let mut slices = Vec::with_capacity(states.len());
-        for (state, &demand) in states.iter_mut().zip(demands.iter()) {
+        for (state, &(demand, demand_evidence)) in states.iter_mut().zip(demands.iter()) {
             if !state.ready_for_capacity {
                 slices.push(TargetCapacitySlice {
                     assigned_jobs: 0,
@@ -177,10 +177,10 @@ impl MultiTargetSupervisor {
             crate::diagnostic_capture::capacity_decision(
                 &mut state.diagnostic,
                 primary.config.capacity,
-                Some(demand),
+                demand_evidence.map(|v| v.0),
                 counters,
                 DemandKind::GithubTotalAssignedJobs,
-                None,
+                demand_evidence.and_then(|v| v.1),
             );
             slices.push(TargetCapacitySlice {
                 assigned_jobs: demand,
@@ -188,6 +188,30 @@ impl MultiTargetSupervisor {
             });
         }
         let creates = allocate_target_creates(&primary.config.capacity, &fleet_counters, &slices);
+        let total_demand: i64 = demands.iter().map(|(demand, _)| *demand).sum();
+        let total_creates: i64 = creates.iter().copied().sum();
+        tracing::info!(
+            fleet = %fleet_key,
+            targets = states.len(),
+            demand = total_demand,
+            effective = total_effective,
+            occupancy = total_occupancy,
+            creates = total_creates,
+            "capacity decision"
+        );
+        for ((state, &(demand, _)), &count) in states.iter().zip(demands.iter()).zip(creates.iter())
+        {
+            if demand > 0 || count > 0 {
+                tracing::info!(
+                    fleet = %fleet_key,
+                    target = %state.leg.target_key,
+                    demand,
+                    creates = count,
+                    ready = state.ready_for_capacity,
+                    "target capacity decision"
+                );
+            }
+        }
         for (state, count) in states.iter_mut().zip(creates) {
             if state.ready_for_capacity && count > 0 {
                 state.leg.run_creates(count, now, &mut state.report).await?;

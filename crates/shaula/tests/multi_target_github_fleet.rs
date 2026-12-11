@@ -30,6 +30,7 @@ use mock::{TestResult, SLUG_ORG_ACME, SLUG_ORG_BETA, SLUG_REPO_API};
 
 const FLEET_URI: &str = "/api/v1/fleets/multi-ci";
 const FLEET_STATUS_URI: &str = "/api/v1/fleets/multi-ci/status";
+const FLEET_DIAGNOSTICS_URI: &str = "/api/v1/fleets/multi-ci/diagnostics";
 const TK_ACME: &str = "organization:acme-org";
 const TK_API: &str = "repository:acme-org/service-api";
 const TK_BETA: &str = "organization:beta-labs";
@@ -109,6 +110,39 @@ async fn run_scenario_once() -> TestResult<RepeatableArtifact> {
         .unwrap_or_default()
         .to_string();
     assert_eq!(ready_phase, "Ready");
+
+    // Wait for async diagnostic snapshot writer to persist the Ready scale_up observation.
+    let mut ready_scale_up_outcome = String::new();
+    for _ in 0..100 {
+        let (s_diag, _, diag_body) = h
+            .http("GET", FLEET_DIAGNOSTICS_URI, None, None, None)
+            .await?;
+        assert_eq!(s_diag, StatusCode::OK);
+        if let Some(scale_up) = diag_body["questions"]
+            .as_array()
+            .and_then(|qs| qs.iter().find(|q| q["question"] == "scale_up"))
+        {
+            if scale_up["basis"]["kind"] == "recorded_decision" {
+                let reasons = scale_up["reasons"]
+                    .as_array()
+                    .map(|rs| {
+                        rs.iter()
+                            .filter_map(|r| r["code"].as_str())
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                ready_scale_up_outcome =
+                    scale_up["outcome"].as_str().unwrap_or_default().to_string();
+                assert!(
+                    !reasons.contains(&"control.demand_unavailable"),
+                    "multi-target fleet with fresh demand must not report control.demand_unavailable: {scale_up}"
+                );
+                break;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(ready_scale_up_outcome, "satisfied");
 
     // 3. Independent broker demand (2 + 2 = 4) under shared max_runners = 3 -> fair 2 + 1 creates.
     h.mock.enqueue_demand(SLUG_ORG_ACME, 2, &[101, 102])?;
@@ -300,6 +334,7 @@ async fn run_scenario_once() -> TestResult<RepeatableArtifact> {
         scenario: "multi_target_github_fleet_full_lifecycle",
         admission_rejections: rejections,
         initial_ready_phase: ready_phase,
+        initial_ready_scale_up_outcome: ready_scale_up_outcome,
         initial_wire_uses_targets_array: wire_uses_targets,
         shared_capacity_allocation: alloc,
         aggregated_fleet_demand: agg_demand,

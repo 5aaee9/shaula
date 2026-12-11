@@ -121,6 +121,13 @@ pub trait LifecycleStore:
     ) -> CoreResult<crate::capacity::AssignedDemand> {
         Ok(crate::capacity::AssignedDemand::default())
     }
+    async fn target_demand_with_time(
+        &self,
+        _fleet_key: &str,
+        _target_key: &str,
+    ) -> CoreResult<Option<(i64, Option<i64>)>> {
+        Ok(None)
+    }
     async fn target_demand_clear(
         &self,
         _fleet_key: &str,

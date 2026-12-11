@@ -283,6 +283,7 @@ pub struct MultiTargetE2eReport {
     pub scenario: &'static str,
     pub admission_rejections: BTreeMap<String, u16>,
     pub initial_ready_phase: String,
+    pub initial_ready_scale_up_outcome: String,
     pub initial_wire_uses_targets_array: bool,
     pub shared_capacity_allocation: BTreeMap<String, usize>,
     pub aggregated_fleet_demand: i64,
