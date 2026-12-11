@@ -143,6 +143,14 @@ fn base_allowlist(extra: &[(String, String)]) -> Vec<(String, String)> {
         ("TF_IN_AUTOMATION".to_string(), "1".to_string()),
         ("TF_INPUT".to_string(), "0".to_string()),
     ];
+    #[cfg(unix)]
+    {
+        // Terraform 1.17+ invokes `go-homedir` during provider downloads,
+        // which shells out to `getent` when `HOME` is unset under `env_clear()`.
+        // Pin `HOME` to `/nonexistent` so provider init succeeds without
+        // inheriting ambient operator credentials (`~/.netrc`, `~/.aws`, etc.).
+        allowed.push(("HOME".to_string(), "/nonexistent".to_string()));
+    }
     // Windows needs SystemRoot for the crypto/network stack of the child.
     if let Ok(system_root) = std::env::var("SystemRoot") {
         allowed.push(("SystemRoot".to_string(), system_root));

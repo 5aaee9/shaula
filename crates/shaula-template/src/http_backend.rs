@@ -85,7 +85,7 @@ impl HttpBackendConfig {
                     .any(|p| name.starts_with(p))
                 || matches!(
                     name.as_str(),
-                    "HTTP_PROXY" | "HTTPS_PROXY" | "ALL_PROXY" | "NO_PROXY"
+                    "HOME" | "HTTP_PROXY" | "HTTPS_PROXY" | "ALL_PROXY" | "NO_PROXY"
                 )
             {
                 return Err(invalid());

@@ -363,3 +363,38 @@ start "" /b cmd /c "ping -n 8 127.0.0.1 > nul & echo descendant > {descendant}"
         }
     }
 }
+
+#[cfg(unix)]
+mod unix_fence {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    use shaula_template::engine::run_engine;
+
+    #[tokio::test]
+    async fn unix_engine_pins_isolated_home_without_leaking_host_env() {
+        std::env::set_var("SHAULA_ENGINE_FENCE_EXE", env!("CARGO_BIN_EXE_shaula"));
+        std::env::set_var("SHAULA_HOST_CANARY", "must-not-leak");
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("dump-env.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nprintf 'HOME=%s\\nCANARY=%s\\nTF_IN_AUTOMATION=%s\\nTF_INPUT=%s\\n' \"$HOME\" \"$SHAULA_HOST_CANARY\" \"$TF_IN_AUTOMATION\" \"$TF_INPUT\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let output = run_engine(&script, dir.path(), &[], &[], Duration::from_secs(10))
+            .await
+            .unwrap();
+        assert!(output.success(), "stderr: {}", output.stderr);
+        assert!(
+            output.stdout.contains("HOME=/nonexistent\n"),
+            "Terraform 1.17+ requires HOME to avoid shelling out to getent without PATH: {}",
+            output.stdout
+        );
+        assert!(output.stdout.contains("CANARY=\n"));
+        assert!(output.stdout.contains("TF_IN_AUTOMATION=1\n"));
+        assert!(output.stdout.contains("TF_INPUT=0\n"));
+    }
+}
