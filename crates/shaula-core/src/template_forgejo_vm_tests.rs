@@ -2,7 +2,9 @@ use super::*;
 use crate::fleet::FleetProviderKind::{Forgejo, Github, Gitlab};
 use crate::ports::gitlab::GitlabBootstrapMaterial;
 use crate::template::{BindingsDigest, GenerationIdentity, ShaulaInputEnvelope};
-use crate::template::{GitlabVmBootstrap, GITLAB_VM_BOOTSTRAP_CONTRACT};
+use crate::template::{
+    GitlabVmBootstrap, VmBootstrapMaterial, GITLAB_VM_BOOTSTRAP_CONTRACT, VM_LAUNCH_SCRIPT_CONTRACT,
+};
 use serde_json::{json, Map};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -38,6 +40,7 @@ fn input() -> TestResult<ShaulaInputEnvelope> {
         .insert("runner_backend".into(), json!("forgejo"));
     input.forgejo = Some(material.identity());
     input.forgejo_vm = Some(ForgejoVmBootstrap::from_registration(&material));
+    input.vm_bootstrap = Some(VmBootstrapMaterial::for_forgejo(&material)?);
     Ok(input)
 }
 
@@ -60,6 +63,7 @@ fn gitlab_input() -> TestResult<ShaulaInputEnvelope> {
     input.forgejo_vm = None;
     input.gitlab = Some(material.identity());
     input.gitlab_vm = Some(GitlabVmBootstrap::from_registration(&material));
+    input.vm_bootstrap = Some(VmBootstrapMaterial::for_gitlab(&material)?);
     Ok(input)
 }
 
@@ -89,6 +93,10 @@ fn vm_backends_require_explicit_cloud_init_credential_contract() -> TestResult {
         assert_eq!(
             manifest.gitlab_vm_bootstrap_contract.as_deref(),
             Some(GITLAB_VM_BOOTSTRAP_CONTRACT)
+        );
+        assert_eq!(
+            manifest.vm_launch_script_contract.as_deref(),
+            Some(VM_LAUNCH_SCRIPT_CONTRACT)
         );
         let mut without_gitlab_contract = manifest.clone();
         without_gitlab_contract.gitlab_vm_bootstrap_contract = None;
@@ -154,9 +162,13 @@ fn vm_token_is_required_only_for_the_selected_forgejo_vm() -> TestResult {
         assert!(input.validate_for_manifest(&manifest).is_err());
         input.forgejo_vm = None;
         input.jit_config = "jit".into();
+        input.vm_bootstrap = Some(VmBootstrapMaterial::for_github(&input.jit_config)?);
         input.generation.scale_set_id = Some(1);
         input.validate_for_manifest(&manifest)?;
         assert!(serde_json::to_value(&input)?.get("forgejo_vm").is_none());
+        let launch = input.vm_bootstrap.take();
+        assert!(input.validate_for_manifest(&manifest).is_err());
+        input.vm_bootstrap = launch;
 
         // GitLab: the config.toml must belong to exactly the named registration.
         let mut candidate = gitlab_input()?;

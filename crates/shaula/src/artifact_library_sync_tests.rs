@@ -66,7 +66,7 @@ async fn bundled_catalog_imports_and_recovers_proxmox_render_sources_from_databa
         .await
         .map_err(|error| format!("recover proxmox cache: {error}"))?);
     assert_eq!(std::fs::read(cached.with_extension("tar.gz"))?, archive);
-    for file in ["bootstrap.tftpl", "runner-service.tftpl", "user-data.tftpl"] {
+    for file in ["post-seed-cleanup.tftpl", "user-data.tftpl"] {
         assert_eq!(
             std::fs::read(cached.join(file))?,
             std::fs::read(bundled_templates.join("proxmox").join(file))?

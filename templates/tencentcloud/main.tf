@@ -17,17 +17,9 @@ provider "tencentcloud" {
 }
 
 locals {
-  # GitHub keeps the original unsuffixed bootstrap files.
-  backend_suffix = { github = "", forgejo = "-forgejo", gitlab = "-gitlab" }[var.shaula.bindings.runner_backend]
-  user_data = base64encode(templatefile("${path.module}/user-data${local.backend_suffix}.tftpl", {
-    jit_config = var.shaula.jit_config
-    forgejo    = var.shaula.forgejo
-    forgejo_vm = var.shaula.forgejo_vm
-    gitlab     = var.shaula.gitlab
-    gitlab_vm  = var.shaula.gitlab_vm
-    pre_start  = var.shaula.bindings.tencentcloud_cloud_init_cmd
-    bootstrap  = file("${path.module}/bootstrap${local.backend_suffix}.tftpl")
-    service    = file("${path.module}/runner-service${local.backend_suffix}.tftpl")
+  user_data = base64encode(templatefile("${path.module}/user-data.tftpl", {
+    pre_start     = var.shaula.bindings.tencentcloud_cloud_init_cmd
+    launch_script = var.shaula.vm_bootstrap.launch_script
   }))
 }
 
@@ -96,6 +88,7 @@ variable "shaula" {
     forgejo_vm       = optional(any)
     gitlab           = optional(any)
     gitlab_vm        = optional(any)
+    vm_bootstrap     = any
     bindings_digest  = string
     bindings = object({
       runner_backend                          = optional(string, "github")

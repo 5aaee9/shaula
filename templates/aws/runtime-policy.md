@@ -6,38 +6,44 @@ below describe GitHub; the Forgejo and GitLab cloud-init contracts follow.
 
 Each Generation owns exactly one EC2 instance. Terraform provider
 `hashicorp/aws` (locked version in `.terraform.lock.hcl`) owns its entire
-resource lifecycle. The provider resolves the Canonical Ubuntu AMI through an
-`aws_ami` data source pinned to owner account `099720109477` with
-architecture `x86_64`, virtualization `hvm`, root-device `ebs` and state
+resource lifecycle. The provider resolves the AMI through an `aws_ami` data
+source filtered by bound `aws_ami_owner` (default Canonical `099720109477`;
+`135269210855` for runs-on public AMIs, or `self`), `aws_ami_architecture`
+(`x86_64` or `arm64`), virtualization `hvm`, root-device `ebs` and state
 `available`; the bound name pattern selects the publication channel and
 `most_recent` resolves the newest match at plan time. A dated serial suffix in
 `aws_ami_name` yields an immutable image; the wildcard default tracks
-Canonical's latest Jammy publication. The instance launches once with
-cloud-init user-data; host-boot autostart and termination protection are
-disabled, the root volume is encrypted gp3 and deleted on termination, and
-IMDSv2 is required with hop limit one. Destruction terminates the owned
-instance; the AMI is a data source, not managed state, and its later
-unavailability does not block Destroy.
+Canonical's latest Jammy publication. The instance launches once with raw
+`#!/bin/bash` EC2 user-data compatible with both standard/trimmed cloud-init
+(`scripts_user`) and `rolaunch` fast-boot AMIs; host-boot autostart and
+termination protection are disabled, the root volume is encrypted gp3 and
+deleted on termination, and IMDSv2 is required with hop limit one. Destruction
+terminates the owned instance; the AMI is a data source, not managed state, and
+its later unavailability does not block Destroy.
 
-The guest image is Canonical's official Ubuntu publication and explicitly
-uses `shaula.aws-ami/v1`, without claiming a container image digest or a
-frozen AMI ID. The runner software is artifact-pinned material: bootstrap
-downloads `actions-runner-linux-x64-<version>.tar.gz` from GitHub releases,
-verifies the sha256 recorded in this template, extracts to
-`/opt/actions-runner` and creates an unprivileged `runner` user. There is no
-`latest` resolution; the Listener's server-driven self-update still governs
-the version that ultimately executes a job. AMI selection, IAM permissions
-of the bound credential and network egress remain the publisher's trust
+The guest image explicitly uses `shaula.aws-ami/v1`, without claiming a
+container image digest or a frozen AMI ID. Runner startup uses
+`shaula.vm-launch-script/v1`: Shaula renders the one-shot launch script snippet
+in `shaula.vm_bootstrap.launch_script`, and this template owns only the EC2
+user-data carrier. By default, bootstrap downloads the pinned
+`actions-runner-linux-<arch>-<version>.tar.gz` (x64 or arm64) from GitHub
+releases, verifies its SHA-256, extracts to `/opt/actions-runner` and creates
+an unprivileged `runner` user. When `aws_runner_dir` is bound (for example
+`/home/runner` on runs-on full images) and contains an executable
+`bin/Runner.Listener`, bootstrap reuses that pre-installed runner instead of
+downloading. AMI selection, pre-installed image software, IAM permissions of
+the bound credential and network egress remain the publisher's trust
 responsibility.
 
-Cloud-init writes a mandatory root-owned bootstrap and a systemd service
-with `Restart=no`. The service waits for cloud-final, is started once
-without blocking cloud-init, and is never enabled at boot. A durable startup
-marker prevents re-registration after a manual restart or interrupted
-bootstrap. An optional publisher-authored Bash preparation body runs first,
-without a JIT environment or parameter substitution; it is privileged code,
-must not contain credentials, and cannot replace the mandatory install or
-bootstrap contract.
+The user-data carrier decodes optional `aws_cloud_init_cmd` into
+`/var/lib/shaula/pre-start` and executes the control-plane launch script, which
+installs the root-owned bootstrap and a one-shot systemd service with
+`Restart=no`, starts it with `--no-block`, and exits immediately. The service
+orders after `network-online.target` and (when present) `cloud-final.service`,
+and is never enabled at boot. A durable startup marker prevents re-registration
+after a manual restart or interrupted bootstrap. Bootstrap restricts existing
+guest caches (`/var/lib/cloud`, `/run/cloud-init`, `/var/lib/rolaunch`) before
+starting any job.
 
 JIT is base64-encoded as data in a root-owned `0600` file, never
 interpolated into shell code or command arguments. Before starting the

@@ -21,6 +21,9 @@ fn vm_contract_alone_admits_optional_protected_bootstrap_member() -> TestResult 
             "forgejo_vm = optional(any)\n    gitlab_vm = any",
             "forgejo_vm = optional(any)\n    gitlab_vm = optional(any, null)",
             "forgejo_vm = optional(any)\n    gitlab_vm = optional(string)",
+            "forgejo_vm = optional(any)\n    gitlab_vm = optional(any)",
+            "forgejo_vm = optional(any)\n    gitlab_vm = optional(any)\n    vm_bootstrap = string",
+            "forgejo_vm = optional(any)\n    gitlab_vm = optional(any)\n    vm_bootstrap = optional(any)",
         ] {
             std::fs::write(
                 &path,
@@ -40,7 +43,7 @@ fn vm_contract_alone_admits_optional_protected_bootstrap_member() -> TestResult 
             &path,
             original.replace(
                 "jit_config = string",
-                "jit_config = string\n    forgejo = optional(any)\n    forgejo_vm = optional(any)\n    gitlab = optional(any)\n    gitlab_vm = optional(any)",
+                "jit_config = string\n    forgejo = optional(any)\n    forgejo_vm = optional(any)\n    gitlab = optional(any)\n    gitlab_vm = optional(any)\n    vm_bootstrap = any",
             ),
         )?;
         assert!(discover_variables(directory.path(), "fixture")?.available);

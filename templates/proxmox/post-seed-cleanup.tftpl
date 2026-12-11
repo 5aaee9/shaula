@@ -1,0 +1,18 @@
+#!/bin/bash
+set -euo pipefail
+
+# cloud-final has finished reading the NoCloud seed. Restrict the attached
+# CIDATA block device and unmount it before any workflow process starts.
+udevadm control --reload-rules
+seed=$(blkid -L CIDATA)
+test -b "$seed"
+chmod 0600 "$seed"
+chown root:root "$seed"
+if mounts=$(findmnt -rn -S "$seed" -o TARGET); then
+  while IFS= read -r mountpoint; do
+    test -z "$mountpoint" || umount -- "$mountpoint"
+  done <<< "$mounts"
+else
+  # Exit 1 means the device is already unmounted; other errors fail closed.
+  test "$?" -eq 1
+fi

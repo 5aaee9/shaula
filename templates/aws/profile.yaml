@@ -4,6 +4,7 @@ platform: aws
 runner_backends: [github, forgejo, gitlab]
 forgejo_vm_bootstrap_contract: shaula.forgejo-vm-cloud-init/v1
 gitlab_vm_bootstrap_contract: shaula.gitlab-vm-cloud-init/v1
+vm_launch_script_contract: shaula.vm-launch-script/v1
 runtime:
   protocol: terraform-cli/v1
   engine: terraform
@@ -19,6 +20,6 @@ managed_resource_shape:
     terraform_type: aws_instance
     exact_count: 1
 runner_image_digests: []
-runtime_policy_digest: sha256:fe26488da9dc06eebe54a71de47f39fd68cca553c6af02d65c3732ceaf32115e
+runtime_policy_digest: sha256:af34e9cce67e193cbd1d2da55518bab9a04f247e2e90760a63e4eb8a198ecd83
 reconcile:
   discover_module: reconcile

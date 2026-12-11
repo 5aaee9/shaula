@@ -4,6 +4,7 @@ platform: proxmox
 runner_backends: [github, forgejo, gitlab]
 forgejo_vm_bootstrap_contract: shaula.forgejo-vm-cloud-init/v1
 gitlab_vm_bootstrap_contract: shaula.gitlab-vm-cloud-init/v1
+vm_launch_script_contract: shaula.vm-launch-script/v1
 runtime:
   protocol: terraform-cli/v1
   engine: terraform
@@ -22,7 +23,7 @@ managed_resource_shape:
     terraform_type: proxmox_qemu_vm
     exact_count: 1
 runner_image_digests: []
-runtime_policy_digest: sha256:20673e96db0a3fec45d2798cd80bd2c37b7b8a4371906a181c3f7e36475817e8
+runtime_policy_digest: sha256:6b1878e9a89cfedb93de152deb6f1cce1343e08fe43a668c2a2cd57cc4102410
 reconcile:
   discover_module: reconcile
   settle_delay_secs: 65

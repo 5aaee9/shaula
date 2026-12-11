@@ -30,13 +30,18 @@ The provider refuses to overwrite unrelated inherited media. Template image
 content and network access remain the publisher's trust responsibility;
 selecting a name is not immutable image attestation.
 
-Cloud-init writes a mandatory root-owned bootstrap and a systemd service with
-`Restart=no`. The service waits for cloud-final, is started once without
-blocking cloud-init, and is never enabled at boot. A durable startup marker
-prevents re-registration after a manual restart or interrupted bootstrap.
-An optional publisher-authored Bash preparation body runs first, without a
-JIT environment or parameter substitution. It is privileged code, must not
-contain credentials, and cannot replace the mandatory bootstrap contract.
+Runner startup uses `shaula.vm-launch-script/v1`: Shaula renders the one-shot
+launch script snippet in `shaula.vm_bootstrap.launch_script`, while this
+template owns the NoCloud ISO `#cloud-config` carrier, the `CIDATA` udev rule,
+and the post-seed block-device lockdown/unmount hook. Cloud-init writes the
+optional publisher preparation body, the seed cleanup hook, and the launch
+script, then executes and removes the launch script. The launch script installs
+the root-owned bootstrap and a systemd service with `Restart=no` that starts
+once without blocking cloud-init and is never enabled at boot. A durable
+startup marker prevents re-registration after a manual restart or interrupted
+bootstrap. Publisher preparation is privileged code, receives no JIT
+environment or parameter substitution, must not contain credentials, and cannot
+replace the mandatory bootstrap contract.
 
 JIT is base64-encoded as data in a root-owned `0600` file, never interpolated
 into shell code or command arguments. Before starting the Listener, bootstrap

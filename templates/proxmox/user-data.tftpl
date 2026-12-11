@@ -2,13 +2,6 @@
 ${yamlencode({
   write_files = [
     {
-      path        = "/var/lib/shaula/jit-config"
-      owner       = "root:root"
-      permissions = "0600"
-      encoding    = "b64"
-      content     = base64encode(jit_config)
-    },
-    {
       path        = "/var/lib/shaula/pre-start"
       owner       = "root:root"
       permissions = "0600"
@@ -16,17 +9,18 @@ ${yamlencode({
       content     = base64encode(pre_start)
     },
     {
-      path        = "/usr/local/libexec/shaula-runner"
+      path        = "/var/lib/shaula/post-seed-cleanup"
       owner       = "root:root"
       permissions = "0700"
       encoding    = "b64"
-      content     = base64encode(bootstrap)
+      content     = base64encode(post_seed_cleanup)
     },
     {
-      path        = "/etc/systemd/system/shaula-runner.service"
+      path        = "/var/lib/shaula/launch"
       owner       = "root:root"
-      permissions = "0644"
-      content     = service
+      permissions = "0700"
+      encoding    = "b64"
+      content     = base64encode(launch_script)
     },
     {
       path        = "/etc/udev/rules.d/99-shaula-seed.rules"
@@ -36,7 +30,7 @@ ${yamlencode({
     }
   ]
   runcmd = [
-    ["systemctl", "daemon-reload"],
-    ["systemctl", "start", "--no-block", "shaula-runner.service"]
+    ["/bin/bash", "-euo", "pipefail", "/var/lib/shaula/launch"],
+    ["rm", "-f", "--", "/var/lib/shaula/launch"]
   ]
 })}

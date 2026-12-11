@@ -21,12 +21,16 @@ NAT egress. Positive bandwidth allocates an instance public IP with
 TRAFFIC_POSTPAID_BY_HOUR billing. The selected zone/type must support the disk,
 and the account must authorize encryption through its KMS service.
 
-Cloud-init writes a root-owned 0600 JIT file, a preparation file, the fixed
-bootstrap and a systemd unit. User-data is base64 encoded exactly once for
-the provider; nested sensitive file content is encoded as data, never evaluated
-as shell or Terraform code. Encoded user-data is limited to 16 KiB, including
-the JIT and optional preparation. Preparation is trusted publisher Bash code,
-receives no JIT environment, must not contain credentials, and failure prevents
+Runner startup uses `shaula.vm-launch-script/v1`: Shaula renders the one-shot
+launch script snippet in `shaula.vm_bootstrap.launch_script`, while this
+template owns the `#cloud-config` CVM user-data carrier. Cloud-init writes the
+optional publisher preparation file and the launch script, executes and removes
+the launch script, and starts the one-shot systemd unit without blocking.
+User-data is base64 encoded exactly once for the provider; nested sensitive
+file content is encoded as data, never evaluated as shell or Terraform code.
+Encoded user-data is limited to 16 KiB, including the launch script and
+optional preparation. Preparation is trusted publisher Bash code, receives no
+JIT environment, must not contain credentials, and failure prevents
 installation and registration. There are no Fleet parameters.
 
 Bootstrap installs download tools and the pinned GitHub Actions runner

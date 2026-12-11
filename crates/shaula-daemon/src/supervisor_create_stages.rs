@@ -12,7 +12,7 @@ use shaula_core::lifecycle::GenerationState;
 use shaula_core::ports::{JitConfig, TemplateCreateRequest};
 use shaula_core::registry::{FleetHead, FleetRevisionRow, FleetRuntimeGuard, GenerationRecord};
 use shaula_core::template::{
-    BindingsDigest, GenerationIdentity, ProfileManifest, ShaulaInputEnvelope,
+    BindingsDigest, GenerationIdentity, ProfileManifest, ShaulaInputEnvelope, VmBootstrapMaterial,
 };
 
 use super::{fingerprint, setup_info, FleetSupervisor};
@@ -365,6 +365,9 @@ impl FleetSupervisor {
         );
         input.bindings = bindings;
         input.parameters = parameters;
+        if manifest.vm_launch_script_contract.is_some() {
+            input.vm_bootstrap = Some(VmBootstrapMaterial::for_github(&input.jit_config)?);
+        }
         if manifest.input_contract_version == 2 {
             let descriptor = setup_info::issue(
                 self.setup_info_issuer.as_deref(),

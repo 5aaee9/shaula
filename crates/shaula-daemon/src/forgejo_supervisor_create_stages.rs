@@ -11,7 +11,7 @@ use shaula_core::ports::TemplateCreateRequest;
 use shaula_core::registry::GenerationRecord;
 use shaula_core::template::{
     BindingsDigest, ForgejoVmBootstrap, GenerationIdentity, SetupInfoDescriptor,
-    ShaulaInputEnvelope,
+    ShaulaInputEnvelope, VmBootstrapMaterial,
 };
 
 use super::ForgejoPoolSupervisor;
@@ -66,6 +66,9 @@ impl ForgejoPoolSupervisor {
         input.forgejo = Some(bootstrap.identity());
         if manifest.forgejo_vm_bootstrap_contract.is_some() {
             input.forgejo_vm = Some(ForgejoVmBootstrap::from_registration(&bootstrap));
+        }
+        if manifest.vm_launch_script_contract.is_some() {
+            input.vm_bootstrap = Some(VmBootstrapMaterial::for_forgejo(&bootstrap)?);
         }
         input.parameters = parameters;
         if manifest.input_contract_version == 2 {

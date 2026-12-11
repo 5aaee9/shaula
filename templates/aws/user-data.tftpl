@@ -1,36 +1,25 @@
-#cloud-config
-${yamlencode({
-  write_files = [
-    {
-      path        = "/var/lib/shaula/jit-config"
-      owner       = "root:root"
-      permissions = "0600"
-      encoding    = "b64"
-      content     = base64encode(jit_config)
-    },
-    {
-      path        = "/var/lib/shaula/pre-start"
-      owner       = "root:root"
-      permissions = "0600"
-      encoding    = "b64"
-      content     = base64encode(pre_start)
-    },
-    {
-      path        = "/usr/local/libexec/shaula-runner"
-      owner       = "root:root"
-      permissions = "0700"
-      encoding    = "b64"
-      content     = base64encode(bootstrap)
-    },
-    {
-      path        = "/etc/systemd/system/shaula-runner.service"
-      owner       = "root:root"
-      permissions = "0644"
-      content     = service
-    }
-  ]
-  runcmd = [
-    ["systemctl", "daemon-reload"],
-    ["systemctl", "start", "--no-block", "shaula-runner.service"]
-  ]
-})}
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+install -d -m 0700 -o root -g root /var/lib/shaula
+%{ if pre_start != "" ~}
+base64 -d <<'__SHAULA_PRE_START_EOF__' > /var/lib/shaula/pre-start
+${base64encode(pre_start)}
+__SHAULA_PRE_START_EOF__
+chmod 0600 /var/lib/shaula/pre-start
+%{ endif ~}
+%{ if runner_dir != "" ~}
+SHAULA_RUNNER_DIR=$(base64 -d <<'__SHAULA_DIR_EOF__'
+${base64encode(runner_dir)}
+__SHAULA_DIR_EOF__
+)
+export SHAULA_RUNNER_DIR
+%{ endif ~}
+script=$(mktemp /var/lib/shaula/launch.XXXXXX)
+trap 'rm -f -- "$script"' EXIT
+base64 -d <<'__SHAULA_LAUNCH_EOF__' > "$script"
+${base64encode(launch_script)}
+__SHAULA_LAUNCH_EOF__
+chmod 0700 "$script"
+/bin/bash -euo pipefail "$script"

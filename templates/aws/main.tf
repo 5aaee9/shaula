@@ -25,12 +25,12 @@ provider "aws" {
   }
 }
 
-# Canonical's official Ubuntu publications under the dedicated owner account.
-# most_recent is a mutable release channel; publishers pin a dated serial in
-# aws_ami_name for an immutable image. Destroy refresh does not require the
-# AMI to still exist: only the instance itself is managed.
+# AMI lookup defaults to Canonical's official Ubuntu publications, and can also
+# target publisher-reviewed third-party AMIs (such as runs-on full images) by
+# binding aws_ami_owner, aws_ami_name and aws_ami_architecture. Destroy refresh
+# does not require the AMI to still exist: only the instance itself is managed.
 data "aws_ami" "ubuntu" {
-  owners      = ["099720109477"]
+  owners      = [var.shaula.bindings.aws_ami_owner]
   most_recent = true
 
   filter {
@@ -39,7 +39,7 @@ data "aws_ami" "ubuntu" {
   }
   filter {
     name   = "architecture"
-    values = ["x86_64"]
+    values = [var.shaula.bindings.aws_ami_architecture]
   }
   filter {
     name   = "virtualization-type"
@@ -56,8 +56,6 @@ data "aws_ami" "ubuntu" {
 }
 
 locals {
-  # GitHub keeps the original unsuffixed bootstrap files.
-  backend_suffix  = { github = "", forgejo = "-forgejo", gitlab = "-gitlab" }[var.shaula.bindings.runner_backend]
   generation_name = var.shaula.generation.generation_name
   security_groups = length(var.shaula.bindings.aws_security_group_ids) > 0 ? var.shaula.bindings.aws_security_group_ids : null
   subnet          = var.shaula.bindings.aws_subnet_id != "" ? var.shaula.bindings.aws_subnet_id : null
@@ -71,15 +69,10 @@ resource "aws_instance" "runner" {
   vpc_security_group_ids      = local.security_groups
   associate_public_ip_address = local.subnet == null ? true : null
 
-  user_data = templatefile("${path.module}/user-data${local.backend_suffix}.tftpl", {
-    jit_config = var.shaula.jit_config
-    forgejo    = var.shaula.forgejo
-    forgejo_vm = var.shaula.forgejo_vm
-    gitlab     = var.shaula.gitlab
-    gitlab_vm  = var.shaula.gitlab_vm
-    pre_start  = var.shaula.bindings.aws_cloud_init_cmd
-    bootstrap  = file("${path.module}/bootstrap${local.backend_suffix}.tftpl")
-    service    = file("${path.module}/runner-service${local.backend_suffix}.tftpl")
+  user_data = templatefile("${path.module}/user-data.tftpl", {
+    pre_start     = var.shaula.bindings.aws_cloud_init_cmd
+    launch_script = var.shaula.vm_bootstrap.launch_script
+    runner_dir    = var.shaula.bindings.aws_runner_dir
   })
   # Guard against accidental in-place user-data replacement semantics: a new
   # Generation is always a new instance, never a reboot of a consumed seed.
@@ -111,7 +104,7 @@ resource "aws_instance" "runner" {
   lifecycle {
     precondition {
       condition     = data.aws_ami.ubuntu.id != ""
-      error_message = "The bound name pattern must resolve to exactly one available Canonical Ubuntu AMI in this region."
+      error_message = "The bound owner, architecture and name pattern must resolve to an available AMI in this region."
     }
   }
 }
@@ -143,17 +136,21 @@ variable "shaula" {
     forgejo_vm       = optional(any)
     gitlab           = optional(any)
     gitlab_vm        = optional(any)
+    vm_bootstrap     = any
     bindings_digest  = string
     bindings = object({
       runner_backend         = optional(string, "github")
       aws_region             = string
       aws_access_key_id      = string
       aws_secret_access_key  = string
+      aws_ami_owner          = optional(string, "099720109477")
       aws_ami_name           = optional(string, "ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*")
+      aws_ami_architecture   = optional(string, "x86_64")
       aws_instance_type      = optional(string, "t3.large")
       aws_subnet_id          = optional(string, "")
       aws_security_group_ids = optional(list(string), [])
       aws_root_volume_gb     = optional(number, 30)
+      aws_runner_dir         = optional(string, "")
       aws_cloud_init_cmd     = optional(string, "")
     })
     parameters = object({})

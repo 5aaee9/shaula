@@ -82,6 +82,7 @@ pub(super) fn envelope(
     forgejo: ForgejoMember,
     gitlab: bool,
     gitlab_vm: bool,
+    vm_launch_script: bool,
 ) -> CoreResult<BTreeMap<String, Node>> {
     let fields = object(expr)?;
     let mut nodes = BTreeMap::new();
@@ -99,6 +100,7 @@ pub(super) fn envelope(
             // GitLab is only ever one of several selectable backends.
             "gitlab" if gitlab => Some("any"),
             "gitlab_vm" if gitlab_vm => Some("any"),
+            "vm_bootstrap" if vm_launch_script => Some("any"),
             "setup_info" if input_version == 2 => Some("any"),
             "jit_config" | "bindings_digest" => Some("string"),
             "bindings" | "parameters" => None,
@@ -140,7 +142,8 @@ pub(super) fn envelope(
         + usize::from(forgejo != ForgejoMember::Absent)
         + usize::from(forgejo == ForgejoMember::OptionalVm)
         + usize::from(gitlab)
-        + usize::from(gitlab_vm);
+        + usize::from(gitlab_vm)
+        + usize::from(vm_launch_script);
     if names.len() != expected_count {
         return Err(invalid(
             "shaula variable is missing a system envelope member",

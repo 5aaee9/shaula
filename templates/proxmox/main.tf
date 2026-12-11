@@ -23,8 +23,6 @@ data "proxmox_qemu_vms" "template" {
 }
 
 locals {
-  # GitHub keeps the original unsuffixed bootstrap files.
-  backend_suffix = { github = "", forgejo = "-forgejo", gitlab = "-gitlab" }[var.shaula.bindings.runner_backend]
   # A normal destroy refresh still validates required configuration fields.
   # Keep them syntactically valid if the source template disappeared; the
   # exact-one precondition prevents these sentinels from creating anything,
@@ -44,15 +42,10 @@ resource "proxmox_nocloud_iso" "bootstrap" {
     instance-id    = local.generation_name
     local-hostname = local.generation_name
   })
-  user_data = templatefile("${path.module}/user-data${local.backend_suffix}.tftpl", {
-    jit_config = var.shaula.jit_config
-    forgejo    = var.shaula.forgejo
-    forgejo_vm = var.shaula.forgejo_vm
-    gitlab     = var.shaula.gitlab
-    gitlab_vm  = var.shaula.gitlab_vm
-    pre_start  = var.shaula.bindings.proxmox_cloud_init_cmd
-    bootstrap  = file("${path.module}/bootstrap${local.backend_suffix}.tftpl")
-    service    = file("${path.module}/runner-service${local.backend_suffix}.tftpl")
+  user_data = templatefile("${path.module}/user-data.tftpl", {
+    pre_start         = var.shaula.bindings.proxmox_cloud_init_cmd
+    post_seed_cleanup = file("${path.module}/post-seed-cleanup.tftpl")
+    launch_script     = var.shaula.vm_bootstrap.launch_script
   })
   # A clean Linux template supplies one Ethernet NIC (eth* or en*). Its
   # bridge/MAC/model are inherited. No Proxmox ipconfig or Fleet override.
@@ -130,6 +123,7 @@ variable "shaula" {
     forgejo_vm       = optional(any)
     gitlab           = optional(any)
     gitlab_vm        = optional(any)
+    vm_bootstrap     = any
     bindings_digest  = string
     bindings = object({
       runner_backend         = optional(string, "github")

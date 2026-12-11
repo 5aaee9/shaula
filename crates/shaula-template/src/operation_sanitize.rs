@@ -46,12 +46,36 @@ impl SensitiveValues {
                 }
             }
             // config.toml is collected per line above; the bare Runner token
-            // can also be echoed on its own.
+            // and the full base64-encoded config (embedded in vm_bootstrap)
+            // can also be echoed on their own.
+            if let Some(config) = input
+                .get("gitlab_vm")
+                .and_then(|vm| vm.get("config_toml"))
+                .and_then(Value::as_str)
+            {
+                let encoded = STANDARD.encode(config);
+                if encoded.len() <= RECORD_LIMIT {
+                    values.insert(encoded);
+                }
+            }
             if let Some(Ok(vm)) = input
                 .get("gitlab_vm")
                 .map(shaula_core::template::GitlabVmBootstrap::deserialize)
             {
                 values.add(vm.token());
+            }
+            // Individual secrets inside vm_bootstrap are already collected via
+            // jit_config / forgejo_vm / gitlab_vm; also redact the full encoded
+            // script without indexing generic shell boilerplate lines.
+            if let Some(script) = input
+                .get("vm_bootstrap")
+                .and_then(|vm| vm.get("launch_script"))
+                .and_then(Value::as_str)
+            {
+                let encoded = STANDARD.encode(script);
+                if encoded.len() <= RECORD_LIMIT {
+                    values.insert(encoded);
+                }
             }
         }
         for (name, value) in env {

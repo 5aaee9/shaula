@@ -39,6 +39,8 @@ pub struct ShaulaInputEnvelope {
     pub gitlab: Option<crate::gitlab::GitlabBootstrapIdentity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gitlab_vm: Option<super::GitlabVmBootstrap>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vm_bootstrap: Option<super::VmBootstrapMaterial>,
     pub bindings_digest: BindingsDigest,
     #[serde(default)]
     pub bindings: serde_json::Map<String, serde_json::Value>,
@@ -62,6 +64,8 @@ struct InputWire {
     gitlab: Option<crate::gitlab::GitlabBootstrapIdentity>,
     #[serde(default)]
     gitlab_vm: Option<super::GitlabVmBootstrap>,
+    #[serde(default)]
+    vm_bootstrap: Option<super::VmBootstrapMaterial>,
     bindings_digest: BindingsDigest,
     #[serde(default)]
     bindings: serde_json::Map<String, serde_json::Value>,
@@ -88,6 +92,7 @@ impl TryFrom<InputWire> for ShaulaInputEnvelope {
             forgejo_vm: wire.forgejo_vm,
             gitlab: wire.gitlab,
             gitlab_vm: wire.gitlab_vm,
+            vm_bootstrap: wire.vm_bootstrap,
             bindings_digest: wire.bindings_digest,
             bindings: wire.bindings,
             parameters: wire.parameters,
@@ -107,6 +112,7 @@ impl std::fmt::Debug for ShaulaInputEnvelope {
             .field("contract_version", &self.contract_version)
             .field("generation", &self.generation)
             .field("jit_config", &"[REDACTED]")
+            .field("vm_bootstrap", &self.vm_bootstrap)
             .field("bindings_digest", &self.bindings_digest)
             .field("bindings", &"[REDACTED]")
             .field("parameters", &"[REDACTED]")
@@ -131,6 +137,7 @@ impl ShaulaInputEnvelope {
             forgejo_vm: None,
             gitlab: None,
             gitlab_vm: None,
+            vm_bootstrap: None,
             bindings_digest,
             bindings: serde_json::Map::new(),
             parameters: serde_json::Map::new(),
@@ -169,6 +176,7 @@ impl ShaulaInputEnvelope {
             ));
         }
         self.validate_gitlab_vm()?;
+        self.validate_vm_bootstrap()?;
         match (self.contract_version, &self.setup_info) {
             (1, None) => Ok(()),
             (2, Some(descriptor)) => descriptor.validate_for_generation(&self.generation.id),
@@ -186,6 +194,12 @@ impl ShaulaInputEnvelope {
             return Err(CoreError::new(
                 ReasonCode::TemplateInvalid,
                 "input contract differs from manifest",
+            ));
+        }
+        if self.vm_bootstrap.is_some() != manifest.vm_launch_script_contract.is_some() {
+            return Err(CoreError::new(
+                ReasonCode::TemplateInvalid,
+                "VM launch script input differs from manifest contract",
             ));
         }
         match manifest.runner_backend_for_bindings(&self.bindings)? {

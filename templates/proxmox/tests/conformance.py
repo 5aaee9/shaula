@@ -35,7 +35,7 @@ def run(args, cwd, success=True):
     return result.stdout + result.stderr
 
 
-def check_plan(plan, jit):
+def check_plan(plan, launch_script):
     resources = {
         item["address"]: item["values"]
         for item in plan["planned_values"]["root_module"]["resources"]
@@ -64,16 +64,10 @@ def check_plan(plan, jit):
     }
     cloud = yaml.safe_load(iso["user_data"])
     files = {item["path"]: item for item in cloud["write_files"]}
-    handoff = files["/var/lib/shaula/jit-config"]
-    assert base64.b64decode(handoff["content"]).decode() == jit
-    assert handoff["permissions"] == "0600" and handoff["owner"] == "root:root"
+    launch = files["/var/lib/shaula/launch"]
+    assert base64.b64decode(launch["content"]).decode() == launch_script
+    assert launch["permissions"] == "0700" and launch["owner"] == "root:root"
     assert "synthetic=secret" not in iso["user_data"]
-    assert (
-        jit
-        not in base64.b64decode(
-            files["/usr/local/libexec/shaula-runner"]["content"]
-        ).decode()
-    )
     assert base64.b64decode(files["/var/lib/shaula/pre-start"]["content"]) == b""
     assert all(check["status"] == "pass" for check in plan.get("checks", []))
 
@@ -132,6 +126,7 @@ def main():
             run(terraform + init, module)
             run(terraform + ["validate", "-no-color"], module)
             jit = "synthetic-jit-'\"-$()-not-a-real-credential"
+            launch_script = "#!/bin/bash\nset -euo pipefail\necho synthetic-launch\n"
             envelope = {
                 "contract_version": 1,
                 "generation": {
@@ -139,6 +134,7 @@ def main():
                     "generation_name": "shaula-test-generation",
                 },
                 "jit_config": jit,
+                "vm_bootstrap": {"launch_script": launch_script},
                 "bindings_digest": "synthetic-bindings-digest",
                 "bindings": {
                     "proxmox_host": f"https://127.0.0.1:{server.server_port}",
@@ -204,7 +200,7 @@ def main():
                 envelope["bindings"] = original
             inputs()
             create = plan("create")
-            check_plan(create, jit)
+            check_plan(create, launch_script)
             vm_values = next(
                 item["values"]
                 for item in create["planned_values"]["root_module"]["resources"]

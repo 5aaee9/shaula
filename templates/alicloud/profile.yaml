@@ -4,6 +4,7 @@ platform: alicloud
 runner_backends: [github, forgejo, gitlab]
 forgejo_vm_bootstrap_contract: shaula.forgejo-vm-cloud-init/v1
 gitlab_vm_bootstrap_contract: shaula.gitlab-vm-cloud-init/v1
+vm_launch_script_contract: shaula.vm-launch-script/v1
 runtime:
   protocol: terraform-cli/v1
   engine: terraform
@@ -19,6 +20,6 @@ managed_resource_shape:
     terraform_type: alicloud_instance
     exact_count: 1
 runner_image_digests: []
-runtime_policy_digest: sha256:36b6d0e080795378f597e58658dd13ca17dcfadf8d4c8a4cabaa00bf18ccefad
+runtime_policy_digest: sha256:4a1b364ba49adbd433089bd5f0bc246fde7f4dbcb27f85bafbbdfc8001a388f7
 reconcile:
   discover_module: reconcile

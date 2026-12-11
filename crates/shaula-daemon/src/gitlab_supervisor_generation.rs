@@ -12,7 +12,8 @@ use shaula_core::ports::gitlab::GitlabBootstrapMaterial;
 use shaula_core::ports::TemplateCreateRequest;
 use shaula_core::registry::GenerationRecord;
 use shaula_core::template::{
-    BindingsDigest, GenerationIdentity, GitlabVmBootstrap, SetupInfoDescriptor, ShaulaInputEnvelope,
+    BindingsDigest, GenerationIdentity, GitlabVmBootstrap, SetupInfoDescriptor,
+    ShaulaInputEnvelope, VmBootstrapMaterial,
 };
 
 use super::GitlabPoolSupervisor;
@@ -165,6 +166,9 @@ impl GitlabPoolSupervisor {
         input.gitlab = Some(bootstrap.identity());
         if manifest.gitlab_vm_bootstrap_contract.is_some() {
             input.gitlab_vm = Some(GitlabVmBootstrap::from_registration(&bootstrap));
+        }
+        if manifest.vm_launch_script_contract.is_some() {
+            input.vm_bootstrap = Some(VmBootstrapMaterial::for_gitlab(&bootstrap)?);
         }
         input.parameters = parameters;
         if manifest.input_contract_version == 2 {

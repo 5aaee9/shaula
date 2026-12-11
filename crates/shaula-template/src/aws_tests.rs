@@ -50,15 +50,18 @@ fn bundled_aws_inputs_discover_defaults_without_exposing_platform_controls_to_fl
     let variables = crate::variables::discover_variables(&source(), "artifact")?;
     assert!(variables.available);
     assert!(variables.parameters.is_empty());
-    assert_eq!(variables.bindings.len(), 10);
+    assert_eq!(variables.bindings.len(), 13);
     for (key, expected) in [
+        ("aws_ami_owner", "\"099720109477\""),
         (
             "aws_ami_name",
             "\"ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*\"",
         ),
+        ("aws_ami_architecture", "\"x86_64\""),
         ("aws_instance_type", "\"t3.large\""),
         ("aws_subnet_id", "\"\""),
         ("aws_root_volume_gb", "30"),
+        ("aws_runner_dir", "\"\""),
         ("aws_cloud_init_cmd", "\"\""),
     ] {
         let field = variables
