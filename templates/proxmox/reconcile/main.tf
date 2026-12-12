@@ -71,6 +71,18 @@ output "shaula_discover" {
 }
 
 variable "shaula" {
-  type      = any
+  type = object({
+    generation = object({
+      id              = string
+      generation_name = string
+    })
+    bindings = object({
+      proxmox_host          = string
+      proxmox_token         = string
+      proxmox_insecure      = optional(bool, true)
+      proxmox_template_name = optional(string, "GitHub-Runner")
+      proxmox_iso_storage   = optional(string, "local")
+    })
+  })
   sensitive = true
 }

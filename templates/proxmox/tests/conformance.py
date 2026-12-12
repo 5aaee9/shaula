@@ -244,6 +244,46 @@ def main():
             assert server.events == ["upload", "clone", "attach", "start"], (
                 server.events
             )
+            # Failed-Create discover module (reconcile/main.tf) must apply the
+            # same optional binding defaults as main.tf (molecule, 2026-12-11:
+            # omitting proxmox_iso_storage failed reconcile.discover forever)
+            # and accept the full protected input envelope with extra fields.
+            reconcile = root / "reconcile"
+            shutil.copytree(module / "reconcile", reconcile)
+            shutil.copy2(module / ".terraform.lock.hcl", reconcile / ".terraform.lock.hcl")
+            reconcile_envelope = {
+                **envelope,
+                "generation": {**envelope["generation"], "fleet_key": "pve-pool"},
+                "bindings": {**envelope["bindings"], "proxmox_vmid_begin": 100},
+            }
+            (reconcile / "shaula.tfvars.json").write_text(
+                json.dumps({"shaula": reconcile_envelope}), encoding="utf-8"
+            )
+            run(terraform + init, reconcile)
+            run(
+                terraform
+                + [
+                    "plan",
+                    "-no-color",
+                    "-input=false",
+                    "-var-file=shaula.tfvars.json",
+                    "-out=discover.plan",
+                ],
+                reconcile,
+            )
+            discover_plan = json.loads(
+                run(terraform + ["show", "-json", "discover.plan"], reconcile)
+            )
+            discover = discover_plan["planned_values"]["outputs"]["shaula_discover"]["value"]
+            assert discover["generation_id"] == "test-generation-id", discover
+            roles = {role["role"]: role["resources"] for role in discover["roles"]}
+            assert roles["bootstrap"] == [
+                {"address": "proxmox_nocloud_iso.bootstrap", "import_id": None}
+            ], roles
+            assert roles["runner"] == [
+                {"address": "proxmox_qemu_vm.runner", "import_id": f"pve-test/{next(iter(server.vms))}"}
+            ], roles
+            assert server.events == ["upload", "clone", "attach", "start"]
             if args.output_dir:
                 (args.output_dir / "state.json").write_text(
                     run(terraform + ["show", "-json"], module), encoding="utf-8"

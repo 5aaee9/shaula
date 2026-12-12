@@ -79,7 +79,18 @@ class Handler(BaseHTTPRequestHandler):
         )
         if method == "GET" and path == "/cluster/resources":
             assert parse_qs(url.query) == {"type": ["vm"]}
-            return self.reply(server.inventory)
+            runners = [
+                {
+                    "vmid": vmid,
+                    "name": vm["config"]["name"],
+                    "node": "pve-test",
+                    "template": 0,
+                    "type": "qemu",
+                    "status": "running" if vm["running"] else "stopped",
+                }
+                for vmid, vm in server.vms.items()
+            ]
+            return self.reply(server.inventory + runners)
         if method == "GET" and path == "/cluster/nextid":
             candidate = int(parse_qs(url.query)["vmid"][0])
             while candidate in server.vms:
