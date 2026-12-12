@@ -244,13 +244,13 @@ def main():
             assert server.events == ["upload", "clone", "attach", "start"], (
                 server.events
             )
-            # Failed-Create discover module (reconcile/main.tf) must apply the
-            # same optional binding defaults as main.tf (molecule, 2026-12-11:
-            # omitting proxmox_iso_storage failed reconcile.discover forever)
-            # and accept the full protected input envelope with extra fields.
+            # Failed-Create discover (reconcile/main.tf) must apply optional
+            # binding defaults and accept the full protected input envelope.
             reconcile = root / "reconcile"
             shutil.copytree(module / "reconcile", reconcile)
-            shutil.copy2(module / ".terraform.lock.hcl", reconcile / ".terraform.lock.hcl")
+            shutil.copy2(
+                module / ".terraform.lock.hcl", reconcile / ".terraform.lock.hcl"
+            )
             reconcile_envelope = {
                 **envelope,
                 "generation": {**envelope["generation"], "fleet_key": "pve-pool"},
@@ -274,14 +274,16 @@ def main():
             discover_plan = json.loads(
                 run(terraform + ["show", "-json", "discover.plan"], reconcile)
             )
-            discover = discover_plan["planned_values"]["outputs"]["shaula_discover"]["value"]
+            outputs = discover_plan["planned_values"]["outputs"]
+            discover = outputs["shaula_discover"]["value"]
             assert discover["generation_id"] == "test-generation-id", discover
             roles = {role["role"]: role["resources"] for role in discover["roles"]}
             assert roles["bootstrap"] == [
                 {"address": "proxmox_nocloud_iso.bootstrap", "import_id": None}
             ], roles
+            vm_id = next(iter(server.vms))
             assert roles["runner"] == [
-                {"address": "proxmox_qemu_vm.runner", "import_id": f"pve-test/{next(iter(server.vms))}"}
+                {"address": "proxmox_qemu_vm.runner", "import_id": f"pve-test/{vm_id}"}
             ], roles
             assert server.events == ["upload", "clone", "attach", "start"]
             if args.output_dir:
