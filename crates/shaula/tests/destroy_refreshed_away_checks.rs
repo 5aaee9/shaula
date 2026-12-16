@@ -1,9 +1,9 @@
 //! End-to-end regression test for Destroy plans where a managed resource with
 //! a `lifecycle.precondition` (`proxmox_nocloud_iso.bootstrap`) already
 //! vanished remotely before `terraform plan -destroy`:
-//! - Refresh removes all managed resources from `prior_state` and leaves
-//!   `resource_changes` empty while Terraform 1.9.8 still emits `"status":
-//!   "unknown"` for the skipped resource check.
+//! - Refresh removes all managed resources from `prior_state` and Terraform
+//!   omits `resource_changes` entirely (observed with Terraform 1.17.3) while
+//!   still emitting `"status": "unknown"` for the skipped resource check.
 //! - Exercises the real `TemplateRuntime` (create -> partial/full vanish ->
 //!   destroy) against `SqliteControlPlane` and `SqliteStateBackend`.
 //! - Verifies orphaning plans and forged check identities still fail closed.
@@ -131,7 +131,6 @@ fn refreshed_away_destroy_plan(check_address: Value, hold_iso_in_prior: bool) ->
                 }
             }
         },
-        "resource_changes": [],
         "checks": [
             {
                 "address": check_address,

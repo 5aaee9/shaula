@@ -3,6 +3,7 @@
 use serde_json::{json, Value};
 
 use super::{admit_destroy_plan_json, parse_plan};
+use crate::plan::admit_destroy_identity;
 use crate::template::ManagedResourceRole;
 
 fn destroy_plan() -> Value {
@@ -155,4 +156,91 @@ fn passed_aggregate_cannot_hide_failed_instance_results() {
     let mut unknown = destroy_plan();
     unknown["checks"][0]["instances"] = json!([{"status": "pass"}]);
     assert!(!admits_destroy(&unknown, &["docker_container.runner"]));
+}
+
+#[test]
+fn omitted_resource_changes_admits_only_with_refreshed_away_prior_state() {
+    let state = vec!["aws_instance.runner".to_string()];
+    let shape = [ManagedResourceRole {
+        role: "runner".into(),
+        terraform_type: "aws_instance".into(),
+        exact_count: 1,
+    }];
+    let names = [("aws_instance.runner".to_string(), "sgen1".to_string())];
+    let mut plan = json!({
+        "format_version": "1.2",
+        "terraform_version": "1.17.3",
+        "applyable": true,
+        "complete": true,
+        "errored": false,
+        "prior_state": {
+            "values": {
+                "root_module": {
+                    "resources": [
+                        { "address": "data.aws_ami.ubuntu", "mode": "data" }
+                    ]
+                }
+            }
+        }
+    });
+    assert!(admit_destroy_plan_json(&plan, &state, &shape).is_ok());
+    assert!(admit_destroy_identity(&plan, &names).is_ok());
+
+    plan["prior_state"] = json!({
+        "values": {
+            "root_module": {
+                "resources": [
+                    { "address": "aws_instance.runner", "mode": "managed" }
+                ]
+            }
+        }
+    });
+    assert!(admit_destroy_plan_json(&plan, &state, &shape).is_err());
+}
+
+#[test]
+fn destroy_identity_rejects_malformed_resource_changes_types() {
+    let names = [("aws_instance.runner".to_string(), "sgen1".to_string())];
+    for malformed in [
+        Value::Null,
+        json!({}),
+        json!("empty"),
+        json!(1),
+        json!(true),
+    ] {
+        let plan = json!({
+            "format_version": "1.2",
+            "terraform_version": "1.17.3",
+            "applyable": true,
+            "complete": true,
+            "errored": false,
+            "resource_changes": malformed
+        });
+        assert!(admit_destroy_identity(&plan, &names).is_err());
+    }
+}
+
+#[test]
+fn destroy_identity_requires_the_refreshed_name_to_match() {
+    let names = [("aws_instance.runner".to_string(), "sgen1".to_string())];
+    let plan = |name: Value| {
+        json!({
+            "format_version": "1.2",
+            "terraform_version": "1.17.3",
+            "applyable": true,
+            "complete": true,
+            "errored": false,
+            "resource_changes": [{
+                "address": "aws_instance.runner",
+                "mode": "managed",
+                "type": "aws_instance",
+                "name": "runner",
+                "change": { "actions": ["delete"], "before": { "name": name } }
+            }]
+        })
+    };
+    assert!(admit_destroy_identity(&plan(json!("sgen1")), &names).is_ok());
+    for wrong in [json!("another-generation"), Value::Null, json!("")] {
+        assert!(admit_destroy_identity(&plan(wrong), &names).is_err());
+    }
 }

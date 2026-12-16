@@ -45,11 +45,20 @@ pub const DESTROY_IDENTITY_PHASE: &str = "destroy.identity";
 /// now holds the same key and plan its deletion (molecule, 2026-10-16). Every
 /// planned delete whose bound state recorded a `name` must still carry that
 /// exact name after refresh; `names` maps instance address to that name.
+///
+/// Terraform 1.17.3 omits `resource_changes` entirely when a refresh removes
+/// every managed resource, so an absent field means no planned deletes. Plan
+/// admission has already required refreshed-away prior-state evidence; a
+/// present but non-array field is still rejected.
 pub fn admit_destroy_identity(plan_json: &Value, names: &[(String, String)]) -> CoreResult<()> {
-    let changes = plan_json
-        .get("resource_changes")
-        .and_then(Value::as_array)
-        .ok_or_else(|| err("plan resource_changes missing"))?;
+    let changes: &[Value] = match plan_json.get("resource_changes") {
+        Some(value) => value
+            .as_array()
+            .map(|changes| changes.as_slice())
+            .ok_or_else(|| err("plan resource_changes must be an array"))?,
+        None if plan_json.is_object() => &[],
+        None => return Err(err("plan resource_changes missing")),
+    };
     for (address, expected) in names {
         let refreshed = changes
             .iter()
