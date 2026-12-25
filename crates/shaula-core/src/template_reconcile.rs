@@ -7,6 +7,9 @@ use crate::template::ManagedResourceRole;
 
 pub const DISCOVER_CONTRACT_VERSION: u32 = 1;
 pub const MAX_RECONCILE_SETTLE_DELAY_SECS: u64 = 600;
+/// Optional `bool` variable of the main module, default `false`; Shaula sets it
+/// only while importing, to give stand-in resources a configuration.
+pub const ADOPT_VARIABLE: &str = "shaula_adopt";
 const MAX_IMPORT_ID_LEN: usize = 512;
 
 /// Optional manifest declaration enabling read-only remote discovery and
@@ -21,10 +24,39 @@ pub struct ManifestReconcile {
     /// covering eventually-consistent provider views such as Proxmox RRD.
     #[serde(default)]
     pub settle_delay_secs: u64,
+    /// Stand-in resource types cleanup may import and destroy for a role whose
+    /// own type cannot be destroyed after import. Never part of a Create.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adopt: Vec<AdoptedRole>,
+}
+
+/// One stand-in type: the instance an EC2 Fleet launched, for example.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdoptedRole {
+    pub role: String,
+    pub terraform_type: String,
 }
 
 impl ManifestReconcile {
-    pub fn validate(&self) -> CoreResult<()> {
+    pub fn validate(&self, shape: &[ManagedResourceRole]) -> CoreResult<()> {
+        for (index, adopted) in self.adopt.iter().enumerate() {
+            let known_role = shape.iter().any(|r| r.role == adopted.role);
+            // Destroy admission matches by type, so a stand-in must stay
+            // distinguishable from every declared type.
+            let distinct = !shape
+                .iter()
+                .any(|r| r.terraform_type == adopted.terraform_type)
+                && !self.adopt[..index]
+                    .iter()
+                    .any(|other| other.role == adopted.role);
+            if !known_role || !distinct || adopted.terraform_type.is_empty() {
+                return Err(CoreError::new(
+                    ReasonCode::TemplateInvalid,
+                    "reconcile.adopt must name one undeclared terraform_type per declared role",
+                ));
+            }
+        }
         let dir = self.discover_module.trim();
         if dir.is_empty()
             || dir != self.discover_module
@@ -101,6 +133,7 @@ impl DiscoverOutput {
         &self,
         expected_generation_id: &str,
         shape: &[ManagedResourceRole],
+        adopt: &[AdoptedRole],
     ) -> CoreResult<()> {
         if self.contract_version != DISCOVER_CONTRACT_VERSION {
             return Err(CoreError::new(
@@ -147,9 +180,13 @@ impl DiscoverOutput {
                     ),
                 ));
             }
-            let prefix = format!("{}.", declared.terraform_type);
+            let adopted = adopt.iter().find(|a| a.role == entry.role);
             for resource in &entry.resources {
-                validate_address(&resource.address, &prefix)?;
+                let terraform_type = adopted
+                    .map(|a| a.terraform_type.as_str())
+                    .filter(|kind| has_type(&resource.address, kind))
+                    .unwrap_or(&declared.terraform_type);
+                validate_address(&resource.address, terraform_type)?;
                 if seen_addresses.contains(&resource.address.as_str()) {
                     return Err(CoreError::new(
                         ReasonCode::TemplatePlanFailed,
@@ -173,9 +210,15 @@ impl DiscoverOutput {
     }
 }
 
-fn validate_address(address: &str, type_prefix: &str) -> CoreResult<()> {
-    let valid = address.starts_with(type_prefix)
-        && address.len() > type_prefix.len()
+fn has_type(address: &str, terraform_type: &str) -> bool {
+    address
+        .strip_prefix(terraform_type)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .is_some_and(|name| !name.is_empty())
+}
+
+fn validate_address(address: &str, terraform_type: &str) -> CoreResult<()> {
+    let valid = has_type(address, terraform_type)
         && address.len() <= 256
         && !address.starts_with('-')
         && !address.chars().any(|c| c.is_control() || c.is_whitespace());

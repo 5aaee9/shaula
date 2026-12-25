@@ -147,7 +147,7 @@ export function RunnerDetail({ scopes }: { scopes: string[] }) {
               </>
             }
             actions={
-              generation.state === "Quarantined" &&
+              ["Quarantined", "DestroyPending"].includes(generation.state) &&
               scopes.includes("fleet.retire") && (
                 <FinalizeRunner
                   generationId={generation.id}

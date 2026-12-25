@@ -81,6 +81,16 @@ impl GenerationState {
     pub fn is_quarantined(self) -> bool {
         self == GenerationState::Quarantined
     }
+
+    /// Whether an operator may finalize the row (spec 0028). In
+    /// `DestroyPending` the runner registration is already gone and no Destroy
+    /// is running, so only a repeatedly failing resource Destroy is left.
+    pub fn is_finalizable(self) -> bool {
+        matches!(
+            self,
+            GenerationState::Quarantined | GenerationState::DestroyPending
+        )
+    }
 }
 
 /// Allowed coarse transitions. Anything not listed here is a bug and must be

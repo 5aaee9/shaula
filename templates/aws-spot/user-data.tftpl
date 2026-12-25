@@ -1,0 +1,45 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+# Bound the instance's life without Shaula: a Create interrupted before
+# Terraform records the Fleet leaves a machine nothing else can delete.
+cat > /etc/systemd/system/shaula-expire.service <<'SHAULA_EXPIRE'
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl --no-block poweroff
+SHAULA_EXPIRE
+cat > /etc/systemd/system/shaula-expire.timer <<'SHAULA_EXPIRE'
+[Timer]
+OnBootSec=${max_minutes}min
+[Install]
+WantedBy=timers.target
+SHAULA_EXPIRE
+systemctl daemon-reload
+systemctl enable --now shaula-expire.timer || systemctl poweroff
+test ! -e /var/lib/shaula/started || exit 0
+install -d -m 0700 /var/lib/shaula
+export SHAULA_RUNNER_DIR=/home/runner
+test -x "$SHAULA_RUNNER_DIR/bin/Runner.Listener"
+install -d -m 0755 /etc/systemd/system/shaula-runner.service.d
+printf '%s\n' '[Service]' 'EnvironmentFile=-/etc/environment' > /etc/systemd/system/shaula-runner.service.d/environment.conf
+# One runner, one job: power off as soon as the service ends, even on failure.
+printf '%s\n' '[Service]' 'ExecStopPost=/usr/bin/systemctl --no-block poweroff' > /etc/systemd/system/shaula-runner.service.d/poweroff.conf
+cat > /var/lib/shaula/pre-start <<'SHAULA_PREPARE'
+set -euo pipefail
+. /etc/os-release
+test "$VERSION_ID" = 26.04
+usermod -aG docker -s /bin/bash runner
+systemctl start docker.socket docker.service
+if [ -d /etc/needrestart/conf.d ]; then
+  printf '%s\n' '$nrconf{restart} = "l";' '$nrconf{override_rc}->{qr(^shaula-runner\.service$)} = 0;' '1;' > /etc/needrestart/conf.d/99-shaula-runner.conf
+fi
+# Keep root bootstrap private; apply the job mask only at the runuser session boundary.
+printf '\nsession required pam_umask.so nousergroups umask=0022\n' >> /etc/pam.d/runuser
+runuser -u runner -- /bin/bash -ec 'test "$(umask)" = 0022; sudo -n true; docker info >/dev/null; docker buildx version >/dev/null; test -w /home/runner'
+SHAULA_PREPARE
+%{ if pre_start != "" ~}
+base64 -d <<'SHAULA_HOOK' >> /var/lib/shaula/pre-start
+${base64encode(pre_start)}
+SHAULA_HOOK
+%{ endif ~}
+${launch_script}

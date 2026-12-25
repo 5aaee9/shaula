@@ -11,7 +11,7 @@ use shaula_core::{
     secret::SecretString,
     state_backend::{StateError, StateResult, MAX_STATE_BYTES},
     worker::{
-        wire::{ControlRequest, LogRequest, WorkerControl},
+        wire::{ControlMessage, ControlRequest, LogRequest, WorkerControl},
         ControlCapability, MAX_CONTROL_BYTES,
     },
 };
@@ -102,7 +102,7 @@ async fn control(
     Path(generation): Path<String>,
     request: Request,
 ) -> Response {
-    let Ok(_permit) = app.permits.try_acquire() else {
+    let Ok(permit) = app.permits.try_acquire() else {
         return failure(StateError::Unavailable);
     };
     respond(
@@ -120,6 +120,10 @@ async fn control(
             if message.claim.generation_id != id {
                 return Err(StateError::Unauthorized);
             }
+            // An idle worker long-polls almost continuously. Its wait must not
+            // use up the permits effect messages need; polls are already
+            // bounded by the number of admitted workers.
+            let _permit = (!matches!(message.message, ControlMessage::Poll)).then_some(permit);
             let response = app.service.call(&token, message).await?;
             let bytes = serde_json::to_vec(&response).map_err(|_| StateError::Unavailable)?;
             if bytes.len() > MAX_CONTROL_BYTES {

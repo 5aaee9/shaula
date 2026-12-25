@@ -80,6 +80,8 @@ impl<R: RunnerRegistrations> RunnerOperation<'_, R> {
             ));
         };
 
+        let cleanup_shape = manifest.cleanup_shape();
+
         // Existing identity, or Phase 1 retry once the failed worker is fenced.
         let mut identity = self.lifecycle.generation_state_identity(id).await?;
         if identity.is_none() && anchor_failed_create(self.lifecycle, id).await.is_anchored() {
@@ -92,7 +94,7 @@ impl<R: RunnerRegistrations> RunnerOperation<'_, R> {
                 serial,
                 bindings_digest,
                 artifact_dir,
-                managed_shape: manifest.managed_resource_shape,
+                managed_shape: cleanup_shape,
             })));
         }
 
@@ -184,7 +186,7 @@ impl<R: RunnerRegistrations> RunnerOperation<'_, R> {
                     serial: state_serial,
                     bindings_digest,
                     artifact_dir,
-                    managed_shape: manifest.managed_resource_shape,
+                    managed_shape: cleanup_shape,
                 })))
             }
             Ok(ReconcileClassification::Unimportable { address }) => {

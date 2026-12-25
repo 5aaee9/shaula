@@ -252,7 +252,14 @@ impl TemplateRuntimePort for Workers {
         }
         session.wake.notify_waiters();
         match self.receive(&session, receiver, request.timeout).await {
-            Ok(result) => result,
+            Ok(result) => {
+                // The next attempt starts a fresh worker. Fencing now lets an
+                // operator finalize a Destroy that can never succeed (spec 0028).
+                if result.is_err() {
+                    let _ = self.fence(&session).await;
+                }
+                result
+            }
             _ => {
                 let _ = self.fence(&session).await;
                 Err(failed())

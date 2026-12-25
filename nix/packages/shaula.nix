@@ -55,7 +55,7 @@ rustPlatform.buildRustPackage {
     npm exec --prefix web -- tsc --noEmit --project web/tsconfig.json
   '';
   postInstall = ''
-    for name in docker kubernetes proxmox aws tencentcloud alicloud; do
+    for name in docker kubernetes proxmox aws aws-spot tencentcloud alicloud; do
       destination="$out/share/shaula/templates/$name"
       mkdir -p "$destination"
       cp "templates/$name/profile.yaml" \

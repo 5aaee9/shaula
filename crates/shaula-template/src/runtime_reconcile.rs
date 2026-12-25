@@ -5,7 +5,7 @@
 
 use shaula_core::plan::{admit_discover_plan, parse_plan};
 use shaula_core::ports::{ReconcileClassification, TemplateOutcomeError, TemplateReconcileRequest};
-use shaula_core::template::DiscoverOutput;
+use shaula_core::template::{DiscoverOutput, ADOPT_VARIABLE};
 
 use super::{digest_of, exec_err, plan_err, state_err, TemplateRuntime};
 
@@ -116,7 +116,11 @@ impl TemplateRuntime {
         let discovered: DiscoverOutput =
             serde_json::from_value(raw_output.clone()).map_err(|_| plan_err("reconcile.output"))?;
         discovered
-            .validate(&request.generation_id, &request.managed_shape)
+            .validate(
+                &request.generation_id,
+                &request.managed_shape,
+                &declared.adopt,
+            )
             .map_err(|_| plan_err("reconcile.output"))?;
 
         let untracked: Vec<_> = discovered
@@ -153,19 +157,18 @@ impl TemplateRuntime {
             }
         }
 
+        // A stand-in resource exists in the main module only while importing;
+        // Terraform refuses to import an address without configuration.
+        let mut import_env = request.environment.clone();
+        import_env.push((format!("TF_VAR_{ADOPT_VARIABLE}"), "true".into()));
         for resource in &untracked {
             let import_id = resource
                 .import_id
                 .as_deref()
                 .ok_or_else(|| plan_err("reconcile.import_id"))?;
-            flow.import_resource(
-                workspace,
-                &request.environment,
-                &resource.address,
-                import_id,
-            )
-            .await
-            .map_err(|_| exec_err("reconcile.import"))?;
+            flow.import_resource(workspace, &import_env, &resource.address, import_id)
+                .await
+                .map_err(|_| exec_err("reconcile.import"))?;
         }
 
         let after = flow

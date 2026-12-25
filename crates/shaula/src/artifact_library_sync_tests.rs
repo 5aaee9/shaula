@@ -13,6 +13,7 @@ async fn bundled_catalog_imports_and_recovers_proxmox_render_sources_from_databa
         "kubernetes",
         "proxmox",
         "aws",
+        "aws-spot",
         "tencentcloud",
         "alicloud",
     ] {
@@ -38,13 +39,14 @@ async fn bundled_catalog_imports_and_recovers_proxmox_render_sources_from_databa
         vec![
             "alicloud",
             "aws",
+            "aws-spot",
             "docker",
             "kubernetes",
             "proxmox",
             "tencentcloud",
         ]
     );
-    assert_eq!(store.artifact_archive_digests().await?.len(), 6);
+    assert_eq!(store.artifact_archive_digests().await?.len(), 7);
     let proxmox = sources
         .iter()
         .find(|source| source.key == "proxmox")

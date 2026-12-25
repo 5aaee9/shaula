@@ -66,6 +66,19 @@ impl WorkerRow {
     }
 
     pub async fn load(tx: &impl ConnectionTrait, access: &ControlAccess) -> StateResult<Self> {
+        let (worker, revoked) = Self::load_retired(tx, access).await?;
+        if revoked {
+            return Err(StateError::Unauthorized);
+        }
+        Ok(worker)
+    }
+
+    /// The row and whether its access is revoked. An operator finalize revokes
+    /// a worker the supervisor still tracks and must be able to retire.
+    pub async fn load_retired(
+        tx: &impl ConnectionTrait,
+        access: &ControlAccess,
+    ) -> StateResult<(Self, bool)> {
         let state = Row::load(tx, &access.claim.generation_id.to_string()).await?;
         state
             .check_claim(&access.claim)
@@ -73,10 +86,10 @@ impl WorkerRow {
         let worker = Self::read(tx, &access.claim.generation_id.to_string())
             .await?
             .ok_or(StateError::Unauthorized)?;
-        if state.revoked || !access.capability.matches(&worker.control_hash) {
+        if !access.capability.matches(&worker.control_hash) {
             return Err(StateError::Unauthorized);
         }
-        Ok(worker)
+        Ok((worker, state.revoked))
     }
 }
 

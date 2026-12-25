@@ -122,7 +122,9 @@ impl Store {
         updated.state = Set(next.as_str_repr().to_string());
         updated.subphase = Set(subphase.map(str::to_string));
         updated.updated_at = Set(now);
+        // An operator finalize may commit between the read and this write.
         Ok(runner_generations::Entity::update(updated)
+            .filter(runner_generations::Column::State.eq(current.as_str_repr()))
             .exec(self.connection())
             .await?)
     }
