@@ -270,7 +270,7 @@ impl<R: RunnerRegistrations> RunnerOperation<'_, R> {
             serial,
             bindings_digest,
             artifact_dir,
-            managed_shape: manifest.managed_resource_shape,
+            managed_shape: manifest.cleanup_shape(),
         }))
     }
 

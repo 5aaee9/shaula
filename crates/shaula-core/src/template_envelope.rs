@@ -4,7 +4,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, CoreResult, ReasonCode};
-use crate::template::{BindingsDigest, ManagedResourceRole, ProfileManifest, SetupInfoDescriptor};
+use crate::template::{
+    declared_resource_total, BindingsDigest, ManagedResourceRole, ProfileManifest,
+    SetupInfoDescriptor,
+};
 
 /// Generation identity written into the protected `shaula` input envelope.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -296,7 +299,8 @@ impl ShaulaResultEnvelope {
                 "shaula_result bindings_digest mismatch",
             ));
         }
-        if self.resources.len() != expected_shape.len() {
+        // One entry per declared instance, not per role.
+        if declared_resource_total(expected_shape) != Some(self.resources.len()) {
             return Err(CoreError::new(
                 ReasonCode::TemplateExecutionFailed,
                 "shaula_result resource cardinality mismatch",

@@ -14,6 +14,8 @@ pub enum Template {
     /// at plan (a check would be refused), so the failed state holds only part
     /// of the shape.
     FailsPartial,
+    /// Every Destroy fails, like a resource its provider refuses to delete.
+    RefusesDestroy,
 }
 
 impl Template {
@@ -35,6 +37,12 @@ impl Template {
             }
             Self::FailsTainted => r#"provisioner "local-exec" { command = "exit 1" }"#,
             Self::FailsPartial => "",
+            Self::RefusesDestroy => {
+                r#"provisioner "local-exec" {
+    when = destroy
+    command = "exit 1"
+  }"#
+            }
         }
     }
 

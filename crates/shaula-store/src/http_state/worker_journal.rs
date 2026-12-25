@@ -193,7 +193,7 @@ impl WorkerJournal for SqliteWorkerJournal {
         tx.commit().await.map_err(unavailable)
     }
     async fn receipt(&self, access: &ControlAccess) -> StateResult<Option<CompletionReceipt>> {
-        let worker = WorkerRow::load(self.backend.store.connection(), access).await?;
+        let (worker, _) = WorkerRow::load_retired(self.backend.store.connection(), access).await?;
         worker
             .completion_receipt
             .map(|json| serde_json::from_str(&json).map_err(unavailable))

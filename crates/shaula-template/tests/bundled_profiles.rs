@@ -105,6 +105,7 @@ fn proxmox_template_publishes_and_validates() {
 #[test]
 fn aws_template_publishes_and_validates() {
     smoke_test_template("aws", "aws");
+    smoke_test_template("aws-spot", "aws");
 }
 
 #[test]

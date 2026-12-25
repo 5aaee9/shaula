@@ -112,14 +112,16 @@ pub fn verify_static_reconcile_guards() -> TestResult {
     assert!(ManifestReconcile {
         discover_module: "../escape".into(),
         settle_delay_secs: 0,
+        adopt: vec![],
     }
-    .validate()
+    .validate(&[])
     .is_err());
     assert!(ManifestReconcile {
         discover_module: "reconcile".into(),
         settle_delay_secs: 601,
+        adopt: vec![],
     }
-    .validate()
+    .validate(&[])
     .is_err());
 
     let bad_dir = tempfile::tempdir()?;
@@ -179,7 +181,7 @@ pub fn verify_static_reconcile_guards() -> TestResult {
             resources: vec![],
         }],
     };
-    assert!(missing_role.validate("g1", &shape).is_err());
+    assert!(missing_role.validate("g1", &shape, &[]).is_err());
     let bad_import = DiscoverOutput {
         contract_version: 1,
         generation_id: "g1".into(),
@@ -197,7 +199,7 @@ pub fn verify_static_reconcile_guards() -> TestResult {
             },
         ],
     };
-    assert!(bad_import.validate("g1", &shape).is_err());
+    assert!(bad_import.validate("g1", &shape, &[]).is_err());
     Ok(())
 }
 

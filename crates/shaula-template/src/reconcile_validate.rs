@@ -30,7 +30,7 @@ pub fn verify_reconcile_module(artifact_dir: &Path, manifest: &ProfileManifest) 
     let Some(reconcile) = &manifest.reconcile else {
         return Ok(());
     };
-    reconcile.validate()?;
+    reconcile.validate(&manifest.managed_resource_shape)?;
     let module_dir = artifact_dir.join(&reconcile.discover_module);
     let meta = std::fs::symlink_metadata(&module_dir)
         .map_err(|_| invalid("reconcile discover_module directory missing"))?;

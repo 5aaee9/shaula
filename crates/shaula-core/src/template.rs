@@ -225,12 +225,7 @@ impl ProfileManifest {
                 "bindings_contract must be 1..=128 characters",
             ));
         }
-        if self.managed_resource_shape.is_empty() || self.managed_resource_shape.len() > 8 {
-            return Err(CoreError::new(
-                ReasonCode::TemplateInvalid,
-                "managed_resource_shape must declare 1..=8 roles",
-            ));
-        }
+        validate_managed_shape(&self.managed_resource_shape)?;
         self.validate_image_contract()?;
         if self.runtime_policy_digest.trim().is_empty() {
             return Err(CoreError::new(
@@ -238,30 +233,8 @@ impl ProfileManifest {
                 "runtime_policy_digest must be set",
             ));
         }
-        let mut roles: Vec<&str> = self
-            .managed_resource_shape
-            .iter()
-            .map(|r| r.role.as_str())
-            .collect();
-        roles.sort_unstable();
-        let before = roles.len();
-        roles.dedup();
-        if roles.len() != before {
-            return Err(CoreError::new(
-                ReasonCode::TemplateInvalid,
-                "duplicate managed resource roles",
-            ));
-        }
-        for shape in &self.managed_resource_shape {
-            if shape.role.is_empty() || shape.terraform_type.is_empty() || shape.exact_count == 0 {
-                return Err(CoreError::new(
-                    ReasonCode::TemplateInvalid,
-                    "invalid managed resource shape entry",
-                ));
-            }
-        }
         if let Some(reconcile) = &self.reconcile {
-            reconcile.validate()?;
+            reconcile.validate(&self.managed_resource_shape)?;
         }
         Ok(())
     }
@@ -382,11 +355,16 @@ mod tests;
 pub mod insert;
 pub use insert::TemplateRevisionInsert;
 
+#[path = "template_shape.rs"]
+mod shape;
+pub(crate) use shape::declared_resource_total;
+use shape::validate_managed_shape;
+
 #[path = "template_reconcile.rs"]
 pub mod reconcile;
 pub use reconcile::{
-    DiscoverOutput, DiscoverRoleResult, DiscoveredResource, ManifestReconcile,
-    DISCOVER_CONTRACT_VERSION, MAX_RECONCILE_SETTLE_DELAY_SECS,
+    AdoptedRole, DiscoverOutput, DiscoverRoleResult, DiscoveredResource, ManifestReconcile,
+    ADOPT_VARIABLE, DISCOVER_CONTRACT_VERSION, MAX_RECONCILE_SETTLE_DELAY_SECS,
 };
 
 #[path = "template_version.rs"]

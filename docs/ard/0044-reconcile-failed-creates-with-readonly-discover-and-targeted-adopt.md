@@ -26,6 +26,7 @@ date: 2026-11-22
      - 运行阶段在隔离临时目录执行 `terraform init -backend=false -lockfile=readonly` 与 `terraform plan -out=discover.tfplan` + `terraform show -json`，由 `admit_discover_plan` 再次校验零 managed 变更且 data source 仅 `read`/`no-op`，完全不接触 HTTP state backend。
    - **结构化输出契约 `shaula_discover`**：
      - 必须包含 `contract_version = 1`、`generation_id == generation.id`，且 `roles` 与 `managed_resource_shape` 一一精确覆盖（禁止漏报、重复或未声明类型），每个 role 的发现数不得超过 `exact_count`，每个条目的 `address` 必须匹配声明的 `terraform_type`，`import_id` 为可选非空无控制字符且不以 `-` 开头的字符串（`null` 表示该 provider 资源不支持 `ImportState`）。
+   - **替身类型 `reconcile.adopt`**：某些资源导入后无法销毁（EC2 instant Fleet 丢失 `terminate_instances`）。清单可为一个 role 声明一种未在 `managed_resource_shape` 中出现的 `terraform_type`，`shaula_discover` 与 Destroy 准入接受该类型，Create 准入仍然拒绝。主模板用可选变量 `shaula_adopt`（`bool`，默认 `false`）给替身资源提供配置，内核只在 `terraform import` 时把它设为 `true`。
    - **三分支处置状态机（在 worker 已 fenced 且满足 `settle_delay_secs` 后执行）**：
      - **远端为空且 state 为空**：`discover` 证明全部声明 role 在远端均不存在 → 原子记录 `FailedCreateIdentityJson` 与 `cleanup_revision` → 直接推进到 `Destroyed` 并封存 state，不执行 `import` 或 `destroy`。
      - **远端资源全部已在 state 中，或所有未入库远端资源都提供了 `import_id`**：仅对 state 中缺失的远端资源执行 `terraform import` 并复核 `state pull` 覆盖全部发现地址 → 锚定 `(lineage, serial)` → 复用既有 `destroy_resources`（含 `admit_destroy_plan_json` 与 `admit_destroy_identity`）清理至空 state 并推进到 `Destroyed`。

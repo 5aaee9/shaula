@@ -8,7 +8,8 @@ import { Input } from "./ui/input";
 import { ErrorNotice, Field } from "./status";
 
 /**
- * Operator disposition for a Quarantined generation (spec 0028): a
+ * Operator disposition for a generation cleanup cannot finish, Quarantined or
+ * DestroyPending with a Destroy that keeps failing (spec 0028): a
  * ledger-only transition to Destroyed once the operator has verified the
  * external runner resources are gone. No remote effect runs; the reason
  * is the attestation. Requires the fleet.retire scope — the same

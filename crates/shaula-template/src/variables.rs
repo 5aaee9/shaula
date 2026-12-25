@@ -6,6 +6,7 @@ use std::path::Path;
 use hcl::Expression;
 use shaula_core::error::{CoreError, CoreResult, ReasonCode};
 use shaula_core::registry::TemplateVariables;
+use shaula_core::template::ADOPT_VARIABLE;
 
 #[path = "variables_constraints.rs"]
 mod constraints;
@@ -106,6 +107,7 @@ pub fn discover_variables(dir: &Path, digest: &str) -> CoreResult<TemplateVariab
         for block in parsed
             .into_blocks()
             .filter(|b| b.ident.as_str() == "variable")
+            .filter(|b| b.labels.len() != 1 || b.labels[0].as_str() != ADOPT_VARIABLE)
         {
             if declaration.is_some()
                 || block.labels.len() != 1

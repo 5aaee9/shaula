@@ -15,6 +15,8 @@ mod fixture;
 mod identity;
 #[path = "worker_process/pre_exec.rs"]
 mod pre_exec;
+#[path = "worker_process/refused_destroy.rs"]
+mod refused_destroy;
 #[path = "worker_process/restart.rs"]
 mod restart;
 use fixture::*;

@@ -11,7 +11,7 @@ use crate::store::{Store, StoreError};
 use super::{core_err, SqliteControlPlane};
 
 impl SqliteControlPlane {
-    /// Operator finalization of a Quarantined generation: CAS the state
+    /// Operator finalization of a Quarantined or DestroyPending generation: CAS the state
     /// column inside the transaction, append the Finalize operation row,
     /// the audit fact and the optional idempotency record. No remote
     /// effect runs — the ledger transition is the only durable fact.
@@ -34,19 +34,19 @@ impl SqliteControlPlane {
             let _ = tx.rollback().await;
             return Ok(Err(MutationError::NotFound));
         };
-        if row.state != shaula_core::lifecycle::GenerationState::Quarantined.as_str_repr() {
+        let finalizable = shaula_core::lifecycle::GenerationState::from_str_repr(&row.state)
+            .is_ok_and(|state| state.is_finalizable());
+        if !finalizable {
             let _ = tx.rollback().await;
             return Ok(Err(MutationError::Conflict {
                 summary: format!(
-                    "generation is {}, not Quarantined; finalize only terminates quarantined rows",
+                    "generation is {}; finalize only terminates Quarantined or DestroyPending rows",
                     row.state
                 ),
             }));
         }
-        // transition_allowed(Quarantined, Destroyed) is the sole edge out
-        // of quarantine; the CAS write below races with nothing else that
-        // can move a Quarantined row (supervisor only ever ENTERS it).
-        // CAS: the state column must still be Quarantined at write time.
+        // CAS: the supervisor may start the next Destroy attempt of a
+        // DestroyPending row; whichever write lands second loses.
         let cas = runner_generations::Entity::update_many()
             .col_expr(
                 runner_generations::Column::State,
@@ -59,17 +59,14 @@ impl SqliteControlPlane {
                 sea_orm::sea_query::Expr::value(now),
             )
             .filter(runner_generations::Column::Id.eq(generation_id))
-            .filter(
-                runner_generations::Column::State
-                    .eq(shaula_core::lifecycle::GenerationState::Quarantined.as_str_repr()),
-            )
+            .filter(runner_generations::Column::State.eq(&row.state))
             .exec(&tx)
             .await
             .map_err(|e| core_err(StoreError::from(e)))?;
         if cas.rows_affected != 1 {
             let _ = tx.rollback().await;
             return Ok(Err(MutationError::Conflict {
-                summary: "generation left Quarantined between admission and commit".into(),
+                summary: "generation state changed between admission and commit".into(),
             }));
         }
 

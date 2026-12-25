@@ -88,7 +88,7 @@
 | JB-02<br>`GET /api/v1/jobs/{id}` | `jobs().get`<br>`shaula jobs get` | `fleet.read` | observations、truncation、关联 Generation；不猜任务成功。<br>Job 详情。 |
 | GN-01<br>`GET /api/v1/generations` | `generations().list`<br>`shaula generations list` | `fleet.read` | GenerationsQuery；association=unassigned；opaque cursor。<br>Unassigned runners。 |
 | GN-02<br>`GET /api/v1/generations/{id}` | `generations().get`<br>`shaula generations get` | `fleet.read` | state/subphase/jobs；保留 unverified/ambiguous。<br>Runner 详情。 |
-| GN-03<br>`POST /api/v1/generations/{id}/finalize` | `generations().finalize`<br>`shaula generations finalize --reason ... --yes` | `fleet.retire` | 幂等；无 If-Match；仅 Quarantined；账本 Succeeded；修复无效 header。<br>FinalizeRunner。 |
+| GN-03<br>`POST /api/v1/generations/{id}/finalize` | `generations().finalize`<br>`shaula generations finalize --reason ... --yes` | `fleet.retire` | 幂等；无 If-Match；仅 Quarantined 或 DestroyPending；账本 Succeeded；修复无效 header。<br>FinalizeRunner。 |
 | LG-01<br>`GET /api/v1/generations/{id}/invocations` | `invocations().list`<br>`shaula invocations list <generation-id>` | `fleet.read` | 分页；latest_create/latest_destroy；operation/capture metadata。<br>OperationLogs 尝试选择。 |
 | LG-02<br>`GET /api/v1/invocations/{id}/logs` | `logs().read_page / follow`<br>`shaula logs read / download [--follow]` | `fleet.read` + `logs.read` | cursor/limit_bytes/phase/stream；gap/version/lost_bytes。<br>日志查看与翻页。 |
 
@@ -116,7 +116,7 @@
 | WF-07 | Auth 新建与 rotation | 支持 github_app schema2 和 forgejo_token；敏感输入从 file/stdin；读取影响并确认；发布新 revision，等待原 Change | secret 进 Debug/argv、错误 provider 字段、读取基线变化、部分进展 |
 | WF-08 | Auth policy update / installation navigation | impact + base_revision + If-Match + target_policy；安装 URL 只展示或显式打开，绝不附带 Shaula token | 缺 auth.read 或 auth.write；base 失效；跨 origin 凭据泄露 |
 | WF-09 | Jobs 搜索、翻页、详情、关联 Runner | 同一 JobsQuery；显示 observed_status、reported_result、GitHub conclusion 或 Forgejo Task result、freshness、association | stale snapshot 不推断结论；unverified 不升级 verified；observation truncated 明示 |
-| WF-10 | Unassigned runner、quarantine 提示、FinalizeRunner | association=unassigned；查看证据；带理由且明确确认后 finalize；识别 ledger-only Succeeded | 非 Quarantined、理由为空/超长、无 fleet.retire；不跟不存在的 Change URL |
+| WF-10 | Unassigned runner、quarantine 提示、FinalizeRunner | association=unassigned；查看证据；带理由且明确确认后 finalize；识别 ledger-only Succeeded | 非 Quarantined/DestroyPending、理由为空/超长、无 fleet.retire；不跟不存在的 Change URL |
 | WF-11 | 选择 Apply/Destroy 执行尝试并看日志 | invocation list 包含 latest_create/latest_destroy；operation 决定展示名；日志 phase 保持 init/plan/apply | 错把 Destroy 当 phase；缺 logs.read；日志有 gap/expired/capture failure |
 | WF-12 | Change 回执及按 ID 查找 | 区分 fleet/profile/pool；保留异步语义、失败原因和资源版本；NoOp 不轮询空 ID | 202 不等于 Converged；Superseded 不算成功；unknown 状态受 timeout 约束 |
 | WF-13 | 新个人 Token 签发、一次显示、撤销 | primary OIDC 签发；显式安全 secret 输出；日常 PAT 执行业务；个人 Token 不自签发 | response lost + replay 无 secret；文件保存失败；不同 owner；current 自撤销后 401 |

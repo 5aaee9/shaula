@@ -1,6 +1,6 @@
-//! Operator finalization of Quarantined generations (spec 0028): the
-//! ledger-only `Quarantined -> Destroyed` transition after out-of-band
-//! verification, never a remote effect.
+//! Operator finalization of generations cleanup cannot finish (spec 0028):
+//! the ledger-only `Quarantined | DestroyPending -> Destroyed` transition
+//! after out-of-band verification, never a remote effect.
 
 use super::{unprocessable, ControlPlane};
 use shaula_core::error::{CoreError, CoreResult, ReasonCode};
@@ -55,10 +55,10 @@ impl ControlPlane {
         let Some(generation) = self.store.generation_lookup(generation_id).await? else {
             return Ok(Err(MutationError::NotFound));
         };
-        if !generation.state.is_quarantined() {
+        if !generation.state.is_finalizable() {
             return Ok(Err(MutationError::Conflict {
                 summary: format!(
-                    "generation is {:?}, not Quarantined; finalize only terminates quarantined rows",
+                    "generation is {:?}; finalize only terminates Quarantined or DestroyPending rows",
                     generation.state
                 ),
             }));

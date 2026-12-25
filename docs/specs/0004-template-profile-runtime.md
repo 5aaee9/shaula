@@ -120,7 +120,7 @@ managed_resource_shape:
 
 This is a contract shape, not a serialization-library commitment. `platform`, `bindings_contract` and Terraform resource type strings are opaque policy/test metadata. `platform` exists only in this verified artifact manifest；Profile HTTP requests do not submit a second value. The core compares declared strings, action sets and cardinality without interpreting a Pod, Secret or container. The Observability Adapter derives its bounded platform label from this manifest value and maps future or unrecognized values to `other`.
 
-The runtime writes exactly one protected tfvars JSON document whose sole top-level variable is `shaula`：
+The runtime writes exactly one protected tfvars JSON document whose sole top-level variable is `shaula`. A template may additionally declare the optional `bool` variable `shaula_adopt` ([ARD-0044](../ard/0044-reconcile-failed-creates-with-readonly-discover-and-targeted-adopt.md)); no other variables are admitted：
 
 ```json
 {
