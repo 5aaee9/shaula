@@ -117,25 +117,6 @@ pub struct PoolGenerationAdmission {
     pub template_inputs: Map<String, Value>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::weighted_member_index;
-
-    #[test]
-    fn weighted_intervals_are_independent_of_history() {
-        let weights = [10, 20];
-        assert_eq!(weighted_member_index(&weights, 0), Some(0));
-        assert_eq!(weighted_member_index(&weights, 9), Some(0));
-        assert_eq!(weighted_member_index(&weights, 10), Some(1));
-        assert_eq!(weighted_member_index(&weights, 29), Some(1));
-    }
-
-    #[test]
-    fn zero_weights_have_no_selection() {
-        assert_eq!(weighted_member_index(&[0, 0], 0), None);
-    }
-}
-
 /// Desired-state head of one shared TemplatePool resource (spec 0037).
 #[derive(Debug, Clone)]
 pub struct TemplatePoolHead {
@@ -164,3 +145,22 @@ pub struct TemplatePoolRevision {
 /// The pool reference a fleet revision freezes at admission: the pool key
 /// plus the exact pool revision whose member rows route its generations.
 pub type FleetPoolRef = (String, i64);
+
+#[cfg(test)]
+mod tests {
+    use super::weighted_member_index;
+
+    #[test]
+    fn weighted_intervals_are_independent_of_history() {
+        let weights = [10, 20];
+        assert_eq!(weighted_member_index(&weights, 0), Some(0));
+        assert_eq!(weighted_member_index(&weights, 9), Some(0));
+        assert_eq!(weighted_member_index(&weights, 10), Some(1));
+        assert_eq!(weighted_member_index(&weights, 29), Some(1));
+    }
+
+    #[test]
+    fn zero_weights_have_no_selection() {
+        assert_eq!(weighted_member_index(&[0, 0], 0), None);
+    }
+}

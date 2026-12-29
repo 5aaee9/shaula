@@ -136,6 +136,20 @@ pub fn validate_attestation_key(key: &str) -> CoreResult<()> {
     Ok(())
 }
 
+/// Parameter object for creating an Auth Candidate revision.
+#[derive(Debug, Clone)]
+pub struct AuthRevisionInsert {
+    pub key: String,
+    pub incarnation: String,
+    pub revision: i64,
+    pub kind: String,
+    pub app_id: Option<String>,
+    /// Publications require 2, the multi-account GitHub App policy format.
+    pub schema_version: i64,
+    /// Canonical `TargetPolicy` JSON when `schema_version == 2`.
+    pub policy_json: Option<String>,
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -181,18 +195,4 @@ mod tests {
         assert!(AuthProfileKey::new("\ta\t").is_err());
         assert_eq!(AuthProfileKey::new("a").unwrap().as_str(), "a");
     }
-}
-
-/// Parameter object for creating an Auth Candidate revision.
-#[derive(Debug, Clone)]
-pub struct AuthRevisionInsert {
-    pub key: String,
-    pub incarnation: String,
-    pub revision: i64,
-    pub kind: String,
-    pub app_id: Option<String>,
-    /// Publications require 2, the multi-account GitHub App policy format.
-    pub schema_version: i64,
-    /// Canonical `TargetPolicy` JSON when `schema_version == 2`.
-    pub policy_json: Option<String>,
 }
