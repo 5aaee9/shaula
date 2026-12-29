@@ -6,6 +6,23 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// Uses up one of the remaining faults; false when none is left.
+fn take_one(remaining: &AtomicUsize) -> bool {
+    let mut current = remaining.load(Ordering::Acquire);
+    while current > 0 {
+        match remaining.compare_exchange_weak(
+            current,
+            current - 1,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return true,
+            Err(actual) => current = actual,
+        }
+    }
+    false
+}
+
 /// Signals `entered`, then withholds the message until `release`.
 pub type Hold = (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
 
@@ -56,12 +73,7 @@ impl WorkerControl for ControlFaults {
         }
         let response = self.workers.call(token, request).await?;
         if matches!(response, ControlResponse::Desired(Directive::Complete(_)))
-            && self
-                .lost_receipts
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |remaining| {
-                    remaining.checked_sub(1)
-                })
-                .is_ok()
+            && take_one(&self.lost_receipts)
         {
             // Durable completion has committed but the client sees a transport
             // failure instead of its acknowledgement. Retry must not reopen it.
@@ -115,12 +127,7 @@ impl shaula_core::worker::cleanup::WorkspaceReaper for ReaperFaults {
         &self,
         request: shaula_core::worker::cleanup::WorkspaceCleanup,
     ) -> shaula_core::state_backend::StateResult<shaula_core::worker::cleanup::CleanupOutcome> {
-        use std::sync::atomic::Ordering;
-        if self
-            .failures
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
-            .is_ok()
-        {
+        if take_one(&self.failures) {
             return Err(shaula_core::state_backend::StateError::Unavailable);
         }
         self.inner.reap(request).await
