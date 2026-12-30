@@ -118,20 +118,36 @@ impl ProviderSnapshot {
     }
 }
 
+fn strip_leading_zeros(bytes: &[u8]) -> &[u8] {
+    let first_nonzero = bytes.iter().position(|&b| b != 0).unwrap_or(bytes.len());
+    &bytes[first_nonzero..]
+}
+
 fn usable_key(key: &jsonwebtoken::jwk::Jwk) -> Option<DecodingKey> {
     use base64::Engine;
     use jsonwebtoken::jwk::{AlgorithmParameters, KeyAlgorithm, KeyOperations, PublicKeyUse};
     let AlgorithmParameters::RSA(parameters) = &key.algorithm else {
         return None;
     };
-    let modulus = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(&parameters.n);
-    let strong_rsa = modulus.is_ok_and(|n| {
-        let bits = n
-            .len()
-            .saturating_mul(8)
-            .saturating_sub(n.first().map_or(8, |byte| byte.leading_zeros() as usize));
-        (2048..=8192).contains(&bits)
-    });
+    let modulus = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(&parameters.n)
+        .ok()?;
+    let exponent = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(&parameters.e)
+        .ok()?;
+    // Strip leading zero bytes emitted by fixed-width big-endian JWK encoders
+    // (e.g. Kanidm 1.12.4 encodes e=65537 as 8-byte "AAAAAAABAAE"): ring's
+    // PublicExponent::from_be_bytes rejects both len > 5 and leading zeros.
+    let n = strip_leading_zeros(&modulus);
+    let e = strip_leading_zeros(&exponent);
+    if n.is_empty() || e.is_empty() {
+        return None;
+    }
+    let bits = n
+        .len()
+        .saturating_mul(8)
+        .saturating_sub(n.first().map_or(8, |byte| byte.leading_zeros() as usize));
+    let strong_rsa = (2048..=8192).contains(&bits);
     let acceptable = strong_rsa
         && key
             .common
@@ -156,7 +172,7 @@ fn usable_key(key: &jsonwebtoken::jwk::Jwk) -> Option<DecodingKey> {
     if !acceptable {
         return None;
     }
-    DecodingKey::from_jwk(key).ok()
+    Some(DecodingKey::from_rsa_raw_components(n, e))
 }
 
 pub(super) async fn json<T: DeserializeOwned>(

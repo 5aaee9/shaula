@@ -181,3 +181,33 @@ async fn oidc_tests_unsigned_symmetric_and_tampered_tokens_are_rejected() {
         .await
         .is_err());
 }
+
+#[tokio::test]
+async fn oidc_tests_zero_padded_rsa_jwk_components_verify_and_zero_exponent_rejected() {
+    use base64::Engine;
+    let fixture = support::start_provider();
+    let oidc = fixture.oidc().await;
+    let claims = support::claims(&fixture.issuer, "web", "ops", support::SCOPES);
+    let mut padded_n = vec![0u8];
+    padded_n.extend(
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(support::MODULUS)
+            .unwrap(),
+    );
+    let padded_n = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(padded_n);
+    // Kanidm 1.12.4 encodes e=65537 as an 8-byte big-endian integer ("AAAAAAABAAE").
+    fixture.control.lock().unwrap().keys = Some(json!({"keys":[
+        {"kty":"RSA","n":padded_n,"e":"AAAAAAABAAE","kid":"kanidm-padded","alg":"RS256","use":"sig"},
+        {"kty":"RSA","n":support::MODULUS,"e":"AAAA","kid":"zero-exp","alg":"RS256","use":"sig"}
+    ]}));
+    let token = support::sign(claims.clone(), "JWT", "kanidm-padded");
+    assert!(
+        oidc.claims(&token, false).await.is_ok(),
+        "leading-zero padded JWK RSA components must verify"
+    );
+    let zero_token = support::sign(claims, "JWT", "zero-exp");
+    assert!(
+        oidc.claims(&zero_token, false).await.is_err(),
+        "all-zero exponent must remain rejected"
+    );
+}
