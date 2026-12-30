@@ -339,7 +339,7 @@ async fn ard_0044_failed_create_reconcile_end_to_end() -> TestResult {
             .await?
             .ok_or("transient gen")?
             .state,
-        G::Destroying
+        G::DestroyPending
     );
     supervisor.tick(727_000).await?;
     assert_eq!(

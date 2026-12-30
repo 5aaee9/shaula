@@ -286,6 +286,7 @@ impl SupervisorWiring {
         )
         .with_primary_target(leg.is_primary && !leg.is_draining)
         .with_runner_max_lifetime(self.runner_max_lifetime)
+        .with_destroy_backoff(Arc::clone(&self.destroy_backoff))
         .with_handoff_github(handoff_github)
         .with_setup_info_issuer(self.setup_info_issuer.clone())
         .with_clock(self.clock.clone())

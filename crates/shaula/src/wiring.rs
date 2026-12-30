@@ -53,6 +53,7 @@ pub struct SupervisorWiring {
     gitlab_cache:
         HashMap<PoolCacheKey, Arc<shaula_daemon::gitlab_supervisor::GitlabPoolSupervisor>>,
     listeners: HashMap<(String, String), Arc<shaula_daemon::listener::FleetListener>>,
+    destroy_backoff: Arc<shaula_daemon::supervisor::DestroyBackoff>,
     tasks: shaula_daemon::fleet_tasks::FleetTasks,
     auth_workers: shaula_daemon::auth_validation::AuthWorkerScheduler,
     /// Transport seam for the auth worker (G1): production wiring pins
@@ -89,6 +90,7 @@ impl SupervisorWiring {
             forgejo_cache: HashMap::new(),
             gitlab_cache: HashMap::new(),
             listeners: HashMap::new(),
+            destroy_backoff: Arc::new(shaula_daemon::supervisor::DestroyBackoff::default()),
             tasks: shaula_daemon::fleet_tasks::FleetTasks::default(),
             auth_workers: Default::default(),
             auth_worker_endpoints: shaula_scaleset::validation::WorkerEndpoints::production(),

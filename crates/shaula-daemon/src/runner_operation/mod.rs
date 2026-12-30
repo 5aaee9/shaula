@@ -27,7 +27,7 @@ use shaula_core::lifecycle::GenerationState;
 use shaula_core::ports::{ApplyIntentSink, Clock, TemplateRuntimePort};
 use shaula_core::registry::{ControlPlaneStore, GenerationRecord, LifecycleStore};
 
-pub(crate) use backoff::DestroyBackoff;
+pub use backoff::DestroyBackoff;
 
 /// Verdict of one Runner Registration question asked across the Runner
 /// Backend seam.

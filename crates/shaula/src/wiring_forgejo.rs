@@ -107,7 +107,8 @@ impl SupervisorWiring {
                     setup_info_issuer: self.setup_info_issuer.clone(),
                 },
             )?
-            .with_runner_max_lifetime(self.runner_max_lifetime),
+            .with_runner_max_lifetime(self.runner_max_lifetime)
+            .with_destroy_backoff(Arc::clone(&self.destroy_backoff)),
         );
         self.forgejo_cache.retain(|k, _| k.fleet != key);
         self.forgejo_cache

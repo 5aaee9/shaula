@@ -50,7 +50,7 @@ pub struct ForgejoPoolSupervisor {
     tick_lock: tokio::sync::Mutex<()>,
     create_limit: Arc<tokio::sync::Semaphore>,
     destroy_limit: Arc<tokio::sync::Semaphore>,
-    destroy_backoff: crate::runner_operation::DestroyBackoff,
+    destroy_backoff: Arc<crate::runner_operation::DestroyBackoff>,
     template_create: crate::template_create_gate::TemplateCreateGates,
     work_root: std::path::PathBuf,
     artifact_root: std::path::PathBuf,
@@ -129,6 +129,15 @@ impl ForgejoPoolSupervisor {
     #[must_use]
     pub fn with_runner_max_lifetime(mut self, limit: std::time::Duration) -> Self {
         self.runner_max_lifetime = limit;
+        self
+    }
+
+    #[must_use]
+    pub fn with_destroy_backoff(
+        mut self,
+        backoff: Arc<crate::runner_operation::DestroyBackoff>,
+    ) -> Self {
+        self.destroy_backoff = backoff;
         self
     }
 

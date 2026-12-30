@@ -120,7 +120,7 @@ impl<R: RunnerRegistrations> RunnerOperation<'_, R> {
             }
         }
         diagnostic.pass(StageId::SafeRemoval);
-        let entered_destroying_at = if state == G::Destroying {
+        let entered_destroying_at = if matches!(state, G::DestroyPending | G::Destroying) {
             generation.updated_at
         } else {
             now

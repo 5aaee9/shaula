@@ -109,7 +109,10 @@ impl<R: RunnerRegistrations> RunnerOperation<'_, R> {
         let settle_ms = i64::try_from(reconcile_cfg.settle_delay_secs)
             .unwrap_or(i64::MAX)
             .saturating_mul(1000);
-        if settle_ms > 0 && now.saturating_sub(entered_destroying_at) < settle_ms {
+        if settle_ms > 0
+            && !self.destroy_backoff.has_failed(id)
+            && now.saturating_sub(entered_destroying_at) < settle_ms
+        {
             return Ok(ReconcileStep::Settled(DestroyOutcome::Pending));
         }
 
@@ -231,6 +234,9 @@ impl<R: RunnerRegistrations> RunnerOperation<'_, R> {
                     StageId::ResourceCleanup,
                     false,
                 );
+                self.lifecycle
+                    .generation_advance(id, G::DestroyPending, at)
+                    .await?;
                 Ok(ReconcileStep::Settled(DestroyOutcome::Pending))
             }
         }

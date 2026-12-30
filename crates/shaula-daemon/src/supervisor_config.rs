@@ -74,6 +74,15 @@ impl FleetSupervisor {
     }
 
     #[must_use]
+    pub fn with_destroy_backoff(
+        mut self,
+        backoff: Arc<crate::runner_operation::DestroyBackoff>,
+    ) -> Self {
+        self.destroy_backoff = backoff;
+        self
+    }
+
+    #[must_use]
     pub fn with_clock(mut self, clock: Arc<dyn shaula_core::ports::Clock>) -> Self {
         self.clock = Some(clock);
         self

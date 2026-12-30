@@ -30,7 +30,7 @@ pub struct FleetSupervisor {
     pub(crate) runtime_guard: Option<shaula_core::registry::FleetRuntimeGuard>,
     pub(crate) listener: Option<Arc<crate::listener::FleetListener>>,
     setup_info_issuer: Option<Arc<dyn shaula_core::setup_info::SetupInfoIssuer>>,
-    destroy_backoff: crate::runner_operation::DestroyBackoff,
+    destroy_backoff: Arc<crate::runner_operation::DestroyBackoff>,
 }
 
 impl FleetSupervisor {
@@ -91,6 +91,7 @@ mod lifecycle_impl;
 
 #[path = "supervisor_readiness.rs"]
 mod readiness_impl;
+pub use crate::runner_operation::DestroyBackoff;
 pub use readiness_impl::READINESS_TIMEOUT_MS;
 
 #[path = "supervisor_destroy.rs"]

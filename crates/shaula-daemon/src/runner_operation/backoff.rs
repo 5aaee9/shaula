@@ -15,12 +15,20 @@ const BASE_MS: i64 = 15_000;
 const CAP_MS: i64 = 300_000;
 
 #[derive(Debug, Default)]
-pub(crate) struct DestroyBackoff {
+pub struct DestroyBackoff {
     /// Generation id → (consecutive failures, earliest next attempt).
     failures: Mutex<HashMap<String, (u32, i64)>>,
 }
 
 impl DestroyBackoff {
+    /// Whether `generation` has already recorded a failed destroy/reconcile
+    /// attempt in this process.
+    pub(crate) fn has_failed(&self, generation: &str) -> bool {
+        self.failures
+            .lock()
+            .is_ok_and(|map| map.contains_key(generation))
+    }
+
     /// Whether a destroy of `generation` may be attempted at `now`.
     pub(crate) fn due(&self, generation: &str, now: i64) -> bool {
         self.failures.lock().map_or(true, |map| {

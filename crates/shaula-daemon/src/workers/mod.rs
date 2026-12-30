@@ -314,7 +314,16 @@ impl TemplateRuntimePort for Workers {
         }
         session.wake.notify_waiters();
         match self.receive(&session, receiver, request.timeout).await {
-            Ok(result) => result,
+            Ok(result) => {
+                // Fence unless reconcile proceeds straight into a same-worker
+                // Destroy: failed attempts retry on a fresh worker (letting an
+                // operator finalize between retries, spec 0028), and Empty /
+                // Unimportable end worker work immediately.
+                if !matches!(result, Ok(ReconcileClassification::Anchored { .. })) {
+                    let _ = self.fence(&session).await;
+                }
+                result
+            }
             _ => {
                 let _ = self.fence(&session).await;
                 Err(failed())
