@@ -38,6 +38,17 @@ impl Store {
             if runner_id <= 0 {
                 continue;
             }
+            let matched = if next == "Busy" {
+                generations::Entity::find()
+                    .filter(generations::Column::FleetKey.eq(fleet))
+                    .filter(generations::Column::GithubRunnerId.eq(runner_id))
+                    .filter(generations::Column::RunnerName.eq(runner_name))
+                    .filter(generations::Column::State.is_in(from))
+                    .all(tx)
+                    .await?
+            } else {
+                Vec::new()
+            };
             generations::Entity::update_many()
                 .col_expr(generations::Column::State, Expr::value(next))
                 .col_expr(
@@ -51,6 +62,10 @@ impl Store {
                 .filter(generations::Column::State.is_in(from))
                 .exec(tx)
                 .await?;
+            for row in matched {
+                self.pool_health
+                    .record_healthy(&row.template_profile_key, row.template_revision);
+            }
         }
         Ok(())
     }

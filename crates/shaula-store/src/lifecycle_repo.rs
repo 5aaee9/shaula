@@ -123,10 +123,26 @@ impl Store {
         updated.subphase = Set(subphase.map(str::to_string));
         updated.updated_at = Set(now);
         // An operator finalize may commit between the read and this write.
-        Ok(runner_generations::Entity::update(updated)
+        let model = runner_generations::Entity::update(updated)
             .filter(runner_generations::Column::State.eq(current.as_str_repr()))
             .exec(self.connection())
-            .await?)
+            .await?;
+        use shaula_core::lifecycle::GenerationState as G;
+        match (current, next) {
+            (G::WaitingOnline | G::Creating, G::CleanupRequired) => {
+                self.pool_health.record_failure(
+                    &model.template_profile_key,
+                    model.template_revision,
+                    now,
+                );
+            }
+            (_, G::Idle | G::Busy) => {
+                self.pool_health
+                    .record_healthy(&model.template_profile_key, model.template_revision);
+            }
+            _ => {}
+        }
+        Ok(model)
     }
 
     pub(crate) async fn generation_set_jit(

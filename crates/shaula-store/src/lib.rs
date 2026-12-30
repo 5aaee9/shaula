@@ -28,6 +28,7 @@ mod listener_demand;
 mod listener_messages;
 mod metrics;
 pub mod operation_logs;
+mod pool_health;
 mod pool_repo;
 mod query_ext;
 pub mod registry_impl;
@@ -39,6 +40,9 @@ mod store;
 mod template_activation;
 mod template_repo;
 
+pub use pool_health::{
+    POOL_HEALTH_BASE_COOLDOWN_MS, POOL_HEALTH_CAP_COOLDOWN_MS, POOL_UNHEALTHY_THRESHOLD,
+};
 pub use store::{Store, StoreError, StoreResult};
 
 /// True only when `json` parses as a `FleetSpec` whose provider is Forgejo;

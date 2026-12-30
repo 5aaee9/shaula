@@ -118,38 +118,13 @@ impl SqliteControlPlane {
         let routing = if let Some((pool_key, pool_revision)) = pool_scope {
             super::lifecycle_pool_admit::load_shared_routing(&tx, pool_key, pool_revision).await?
         } else {
-            let inline_members = fleet_revision_pool_members::Entity::find()
-                .filter(fleet_revision_pool_members::Column::FleetKey.eq(&record.fleet_key))
-                .filter(
-                    fleet_revision_pool_members::Column::FleetRevision.eq(record.fleet_revision),
-                )
-                .all(&tx)
-                .await
-                .map_err(|e| core_err(e.into()))?;
-            super::lifecycle_pool_admit::PoolRouting {
-                members: inline_members
-                    .into_iter()
-                    .map(|m| {
-                        Ok(super::lifecycle_pool_admit::AdmitMember {
-                            member_key: m.member_key,
-                            template_profile_key: m.template_profile_key,
-                            template_revision: m.template_revision,
-                            template_artifact_digest: m.template_artifact_digest,
-                            template_attestation_id: m.template_attestation_id,
-                            template_inputs: super::mapping::template_inputs_from_json(
-                                &m.template_inputs_json,
-                            )
-                            .map_err(core_err)?,
-                            inputs_digest: m.inputs_digest,
-                            weight: super::mapping::pool_member_weight(m.weight)
-                                .map_err(core_err)?,
-                            max_runners: m.max_runners,
-                        })
-                    })
-                    .collect::<CoreResult<Vec<_>>>()?,
-                failure_policy: inline_policy,
-                pool_scope: None,
-            }
+            super::lifecycle_pool_admit::load_inline_routing(
+                &tx,
+                &record.fleet_key,
+                record.fleet_revision,
+                inline_policy,
+            )
+            .await?
         };
         if let Some(ticket) = &mut diagnostic.0 {
             ticket.observation.question.pool = Some(DiagnosticPool {
@@ -224,7 +199,7 @@ impl SqliteControlPlane {
                 }
             }
             if member.max_runners.is_none_or(|cap| used < cap) {
-                eligible.push((member, used));
+                eligible.push(member);
             } else {
                 member_at_capacity = true;
             }
@@ -253,37 +228,39 @@ impl SqliteControlPlane {
             tx.rollback().await.map_err(|e| core_err(e.into()))?;
             return Ok(None);
         }
-        if eligible.is_empty() {
-            diagnostic.reason(Code::PoolNoEligibleMember, StageId::Pool, true);
-            if let Some(pool) = diagnostic
-                .0
-                .as_mut()
-                .and_then(|d| d.observation.question.pool.as_mut())
-            {
-                pool.selection = SelectionOutcome::NoEligibleMember;
+        let selected = match super::lifecycle_pool_admit::select_pool_member(
+            eligible,
+            routing.failure_policy,
+            &self.store.pool_health,
+            record.created_at,
+        )? {
+            super::lifecycle_pool_admit::PoolSelection::Selected(member) => member,
+            super::lifecycle_pool_admit::PoolSelection::Backpressure => {
+                diagnostic.reason(Code::PoolInlineBackpressure, StageId::Pool, true);
+                if let Some(pool) = diagnostic
+                    .0
+                    .as_mut()
+                    .and_then(|d| d.observation.question.pool.as_mut())
+                {
+                    pool.selection = SelectionOutcome::Backpressure;
+                }
+                tx.rollback().await.map_err(|e| core_err(e.into()))?;
+                return Ok(None);
             }
-            tx.rollback().await.map_err(|e| core_err(e.into()))?;
-            return Ok(None);
-        }
-        diagnostic.pass(StageId::Pool);
-        let weights: Vec<u32> = eligible.iter().map(|(member, _)| member.weight).collect();
-        let index = loop {
-            if let Some(index) = shaula_core::template_pool::weighted_member_index(
-                &weights,
-                uuid::Uuid::new_v4().as_u128(),
-            ) {
-                break index;
+            super::lifecycle_pool_admit::PoolSelection::NoEligibleMember => {
+                diagnostic.reason(Code::PoolNoEligibleMember, StageId::Pool, true);
+                if let Some(pool) = diagnostic
+                    .0
+                    .as_mut()
+                    .and_then(|d| d.observation.question.pool.as_mut())
+                {
+                    pool.selection = SelectionOutcome::NoEligibleMember;
+                }
+                tx.rollback().await.map_err(|e| core_err(e.into()))?;
+                return Ok(None);
             }
         };
-        let selected = eligible
-            .into_iter()
-            .nth(index)
-            .ok_or_else(|| {
-                core_err(crate::store::StoreError::Corrupt(
-                    "weighted pool selection index missing".into(),
-                ))
-            })?
-            .0;
+        diagnostic.pass(StageId::Pool);
         record.pool_member_key = Some(selected.member_key.clone());
         record.template_profile_key = selected.template_profile_key.clone();
         record.template_revision = selected.template_revision;
@@ -298,6 +275,11 @@ impl SqliteControlPlane {
             .admit_worker_for_diagnostic(&tx, &record.id, &mut diagnostic)
             .await?;
         tx.commit().await.map_err(|e| core_err(e.into()))?;
+        self.store.pool_health.note_admitted(
+            &record.template_profile_key,
+            record.template_revision,
+            record.created_at,
+        );
         self.publish_worker(worker)?;
         if let Some(pool) = diagnostic
             .0

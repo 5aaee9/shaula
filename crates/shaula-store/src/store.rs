@@ -33,6 +33,7 @@ pub type StoreResult<T> = Result<T, StoreError>;
 pub struct Store {
     db: DatabaseConnection,
     pub(crate) diagnostics: Arc<crate::diagnostics::Hub>,
+    pub(crate) pool_health: Arc<crate::pool_health::PoolMemberHealth>,
 }
 
 impl Store {
@@ -71,7 +72,12 @@ impl Store {
             });
         let db = Database::connect(options).await?;
         let diagnostics = crate::diagnostics::Hub::start(db.clone());
-        Ok(Self { diagnostics, db })
+        let pool_health = Arc::new(crate::pool_health::PoolMemberHealth::default());
+        Ok(Self {
+            diagnostics,
+            pool_health,
+            db,
+        })
     }
 
     /// Connection accessor for migrations only.
